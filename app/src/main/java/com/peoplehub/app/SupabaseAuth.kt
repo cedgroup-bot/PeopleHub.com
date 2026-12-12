@@ -53,12 +53,15 @@ object SupabaseAuth {
 
     private fun readSession(context: Context): JSONObject? = try {
         val packed = Base64.decode(preferences(context).getString(SESSION, null), Base64.NO_WRAP)
-        if (packed.size <= 12) return null
-        val iv = packed.copyOfRange(0, 12)
-        val encrypted = packed.copyOfRange(12, packed.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(TAG_LENGTH, iv))
-        JSONObject(String(cipher.doFinal(encrypted), StandardCharsets.UTF_8))
+        if (packed.size <= 12) {
+            null
+        } else {
+            val iv = packed.copyOfRange(0, 12)
+            val encrypted = packed.copyOfRange(12, packed.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(TAG_LENGTH, iv))
+            JSONObject(String(cipher.doFinal(encrypted), StandardCharsets.UTF_8))
+        }
     } catch (_: Exception) {
         clearSession(context)
         null
@@ -95,6 +98,8 @@ object SupabaseAuth {
         val token = currentAccessToken(context)
         try {
             if (token != null) request("/auth/v1/logout", "POST", JSONObject(), token)
+        } catch (_: Exception) {
+            // Always clear the local session, even if the revoke request cannot reach Supabase.
         } finally {
             clearSession(context)
         }
