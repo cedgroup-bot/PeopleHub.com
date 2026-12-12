@@ -1,7 +1,10 @@
 package com.peoplehub.app
 
 import android.app.Activity
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -208,16 +211,59 @@ class MainActivity : Activity() {
         section(label("This screen is part of the PeopleHub navigation.", 15, muted), Color.WHITE)
     }
 
+
+    private fun vectorIcon(name: String, tint: Int): View = object : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.9f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val scale = minOf(width, height) / 24f
+            canvas.save()
+            canvas.translate((width - 24f * scale) / 2f, (height - 24f * scale) / 2f)
+            canvas.scale(scale, scale)
+            val path = Path()
+            when (name) {
+                "Feed" -> {
+                    path.moveTo(3f, 10.5f); path.lineTo(12f, 3f); path.lineTo(21f, 10.5f)
+                    path.moveTo(5.5f, 9.5f); path.lineTo(5.5f, 20f); path.lineTo(10f, 20f)
+                    path.lineTo(10f, 14f); path.lineTo(14f, 14f); path.lineTo(14f, 20f)
+                    path.lineTo(18.5f, 20f); path.lineTo(18.5f, 9.5f)
+                    canvas.drawPath(path, paint)
+                }
+                "Friends" -> {
+                    canvas.drawCircle(9f, 8f, 3f, paint)
+                    canvas.drawCircle(17f, 9f, 2.4f, paint)
+                    path.moveTo(3f, 20f); path.cubicTo(3f, 15f, 6f, 13f, 9f, 13f)
+                    path.cubicTo(12f, 13f, 15f, 15f, 15f, 20f)
+                    path.moveTo(14f, 14f); path.cubicTo(18f, 13.5f, 21f, 16f, 21f, 20f)
+                    canvas.drawPath(path, paint)
+                }
+                "Channel" -> {
+                    canvas.drawRoundRect(2.5f, 4.5f, 21.5f, 19.5f, 3f, 3f, paint)
+                    path.moveTo(10f, 8.5f); path.lineTo(16f, 12f); path.lineTo(10f, 15.5f); path.close()
+                    canvas.drawPath(path, paint)
+                }
+                else -> {
+                    canvas.drawCircle(12f, 8f, 3.5f, paint)
+                    path.moveTo(4f, 21f); path.cubicTo(4f, 16f, 7f, 14f, 12f, 14f)
+                    path.cubicTo(17f, 14f, 20f, 16f, 20f, 21f)
+                    canvas.drawPath(path, paint)
+                }
+            }
+            canvas.restore()
+        }
+    }
+
     private fun buildNav() {
         nav.removeAllViews()
         listOf("Feed", "Friends", "Channel", "Profile").forEach { tab ->
             val active = selected == tab
-            val symbol = when (tab) {
-                "Feed" -> "⌂"
-                "Friends" -> "♧"
-                "Channel" -> "▷"
-                else -> "●"
-            }
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -228,10 +274,9 @@ class MainActivity : Activity() {
                 setOnClickListener { open(tab) }
                 setPadding(0, dp(3), 0, dp(2))
             }
-            item.addView(label(symbol, 22, if (active) teal else muted, true).apply {
+            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(28), dp(27)).apply {
                 gravity = Gravity.CENTER
-                includeFontPadding = false
-            }, LinearLayout.LayoutParams(-1, dp(27)))
+            })
             item.addView(label(tab, 11, if (active) teal else muted, active).apply {
                 gravity = Gravity.CENTER
                 includeFontPadding = false
