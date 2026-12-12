@@ -1,6 +1,7 @@
 package com.peoplehub.app
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -31,6 +32,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!SupabaseAuth.hasSession(this)) {
+            startActivity(Intent(this, AuthActivity::class.java))
+            finish()
+            return
+        }
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -319,7 +325,19 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(15), 0, dp(15)) }
             row.addView(label(item, 16, ink), LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(label("›", 25, muted))
-            row.setOnClickListener { open(if (item == "Messages") "Messenger" else item) }
+            row.setOnClickListener {
+                if (item == "Log out") {
+                    Thread {
+                        SupabaseAuth.signOut(this)
+                        runOnUiThread {
+                            startActivity(Intent(this, AuthActivity::class.java))
+                            finish()
+                        }
+                    }.start()
+                } else {
+                    open(if (item == "Messages") "Messenger" else item)
+                }
+            }
             group.addView(row)
             group.addView(View(this).apply { setBackgroundColor(Color.rgb(225, 230, 229)) }, LinearLayout.LayoutParams(-1, dp(1)))
         }
