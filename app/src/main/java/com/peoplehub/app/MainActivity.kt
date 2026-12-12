@@ -11,7 +11,7 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private val blue = Color.rgb(24, 119, 242)
-    private val ink = Color.rgb(28,  thirty(),  forty())
+    private val ink = Color.rgb(28, 34, 46)
     private lateinit var content: LinearLayout
     private lateinit var navigation: LinearLayout
     private var selectedTab = "Feed"
@@ -87,6 +87,7 @@ class MainActivity : Activity() {
             }
             navigation.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
         }
+        buildNavigationSelection()
     }
 
     private fun showTab(tab: String) {
@@ -133,6 +134,4 @@ class MainActivity : Activity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-    private fun thirty() = 34
-    private fun forty() = 46
 }
