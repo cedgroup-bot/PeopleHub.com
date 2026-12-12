@@ -16,11 +16,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
-    private val teal = Color.rgb(8, 102, 255)
+    private val teal = Color.rgb(24, 119, 242)
     private val ink = Color.rgb(28, 30, 33)
     private val muted = Color.rgb(101, 103, 107)
     private val pale = Color.rgb(228, 230, 235)
     private val canvas = Color.rgb(240, 242, 245)
+    private val divider = Color.rgb(226, 229, 233)
+    private val softBlue = Color.rgb(231, 243, 255)
     private lateinit var page: LinearLayout
     private lateinit var nav: LinearLayout
     private var selected = "Feed"
@@ -32,14 +34,14 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
-        root.addView(header(), LinearLayout.LayoutParams(-1, dp(54)))
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas); fitsSystemWindows = true }
+        root.addView(header(), LinearLayout.LayoutParams(-1, dp(58)))
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
         scroll.addView(page)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(3), dp(4), dp(3)); setBackgroundColor(Color.WHITE); elevation = dp(5).toFloat() }
-        root.addView(nav, LinearLayout.LayoutParams(-1, dp(66)))
+        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(5), dp(4), dp(5), dp(4)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
+        root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
     }
@@ -49,21 +51,50 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         setPadding(dp(16), 0, dp(8), 0)
         setBackgroundColor(Color.WHITE)
-        addView(label("PeopleHub", 22, teal, true).apply {
-            letterSpacing = -0.02f
+        elevation = dp(1).toFloat()
+        addView(label("PeopleHub", 25, teal, true).apply {
+            letterSpacing = -0.035f
             includeFontPadding = false
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(action("⌕", "Search") { open("Search") })
-        addView(action("✉", "Messages") { open("Messenger") })
-        addView(action("☰", "Menu") { open("Menu") })
+        addView(action("Search", "Search") { open("Search") })
+        addView(action("Messages", "Messages") { open("Messenger") })
+        addView(action("Menu", "Menu") { open("Menu") })
     }
 
-    private fun action(text: String, description: String, click: () -> Unit) = TextView(this).apply {
-        this.text = text; textSize = 22f; gravity = Gravity.CENTER; setTextColor(ink); includeFontPadding = false
-        contentDescription = description
-        background = selectableItemBackgroundBorderless()
-        setOnClickListener { click() }
-        layoutParams = LinearLayout.LayoutParams(dp(44), -1)
+    private fun action(name: String, description: String, click: () -> Unit): View =
+        LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            contentDescription = description
+            background = selectableItemBackgroundBorderless()
+            addView(headerGlyph(name), LinearLayout.LayoutParams(dp(24), dp(24)))
+            setOnClickListener { click() }
+            layoutParams = LinearLayout.LayoutParams(dp(44), -1)
+        }
+
+    private fun headerGlyph(name: String): View = object : View(this) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        override fun onDraw(c: Canvas) {
+            super.onDraw(c)
+            val scale = minOf(width, height) / 24f
+            c.save()
+            c.translate((width - 24f * scale) / 2f, (height - 24f * scale) / 2f)
+            c.scale(scale, scale)
+            val path = Path()
+            when (name) {
+                "Search" -> { c.drawCircle(10.5f, 10.5f, 6.5f, p); path.moveTo(15.5f, 15.5f); path.lineTo(21f, 21f); c.drawPath(path, p) }
+                "Messages" -> { c.drawRoundRect(2.5f, 3.5f, 21.5f, 18f, 5f, 5f, p); path.moveTo(7f, 18f); path.lineTo(5f, 22f); path.lineTo(12f, 18f); c.drawPath(path, p); path.reset(); path.moveTo(7f, 9f); path.lineTo(17f, 9f); path.moveTo(7f, 13f); path.lineTo(14f, 13f); c.drawPath(path, p) }
+                else -> { path.moveTo(3f, 6f); path.lineTo(21f, 6f); path.moveTo(3f, 12f); path.lineTo(21f, 12f); path.moveTo(3f, 18f); path.lineTo(21f, 18f); c.drawPath(path, p) }
+            }
+            c.restore()
+        }
     }
 
     private fun selectableItemBackgroundBorderless(): android.graphics.drawable.Drawable? {
@@ -90,8 +121,19 @@ class MainActivity : Activity() {
     }
 
     private fun heading(title: String, note: String? = null) {
-        section(label(title, 20, ink, true).apply { includeFontPadding = false }, Color.WHITE)
-        if (note != null) section(label(note, 13, muted), Color.rgb(241, 247, 246), 16)
+        val block = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(16))
+            setBackgroundColor(Color.WHITE)
+        }
+        block.addView(label(title, 23, ink, true).apply {
+            includeFontPadding = false
+            letterSpacing = -0.02f
+        })
+        if (note != null) block.addView(label(note, 14, muted).apply {
+            setPadding(0, dp(5), 0, 0)
+        })
+        section(block, Color.WHITE, 0)
     }
 
     private fun feed() {
@@ -108,20 +150,37 @@ class MainActivity : Activity() {
     }
 
     private fun postCard() {
-        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
-        val author = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        author.addView(circle(46), LinearLayout.LayoutParams(dp(46), dp(46)))
-        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        names.addView(label("PeopleHub member", 15, ink, true))
-        names.addView(label("Just now · Public", 12, muted))
-        author.addView(names)
-        card.addView(author)
-        card.addView(label("Sharing a moment with the PeopleHub community.", 15, ink).apply { setPadding(0, dp(14), 0, dp(12)) })
-        card.addView(View(this).apply { background = rounded(pale, 12) }, LinearLayout.LayoutParams(-1, dp(210)))
-        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) }
-        listOf("Like", "Comment", "Share").forEach { text ->
-            actions.addView(label(text, 14, muted, true).apply { gravity = Gravity.CENTER; setOnClickListener { open(if (text == "Comment") "Comments" else text) } }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(10))
+            setBackgroundColor(Color.WHITE)
         }
+        val author = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
+        names.addView(label("PeopleHub member", 15, ink, true))
+        names.addView(label("Just now · Public", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
+        author.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
+        author.addView(label("•••", 18, muted, true))
+        card.addView(author)
+        card.addView(label("Sharing a moment with the PeopleHub community.", 15, ink).apply {
+            setPadding(0, dp(15), 0, dp(13))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        card.addView(View(this).apply { background = rounded(Color.rgb(235, 238, 242), 12) },
+            LinearLayout.LayoutParams(-1, dp(205)))
+        val actions = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        }
+        listOf("Like", "Comment", "Share").forEach { text ->
+            actions.addView(label(text, 14, muted, true).apply {
+                gravity = Gravity.CENTER
+                background = selectableItemBackgroundBorderless()
+                setOnClickListener { open(if (text == "Comment") "Comments" else text) }
+            }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        }
+        card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
         card.addView(actions)
         section(card, Color.WHITE, 8)
     }
@@ -207,12 +266,27 @@ class MainActivity : Activity() {
     }
 
     private fun simpleScreen(title: String) {
-        heading(title, "$title will be available in a later development step.")
-        section(label("This screen is part of the PeopleHub navigation.", 15, muted), Color.WHITE)
+        heading(title, "Everything you need, in one place.")
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(36), dp(28), dp(36))
+            setBackgroundColor(Color.WHITE)
+        }
+        panel.addView(label(title.take(1).uppercase(), 30, teal, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(softBlue, 28)
+            setPadding(dp(22), dp(15), dp(22), dp(15))
+        })
+        panel.addView(label("$title is ready for the next feature step.", 15, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, 0)
+        })
+        section(panel, Color.WHITE, 8)
     }
 
 
-    private fun vectorIcon(name: String, tint: Int): View = object : View(this) {
+        private fun vectorIcon(name: String, tint: Int): View = object : View(this) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = tint
             style = Paint.Style.STROKE
@@ -274,10 +348,10 @@ class MainActivity : Activity() {
                 setOnClickListener { open(tab) }
                 setPadding(0, dp(3), 0, dp(2))
             }
-            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(28), dp(27)).apply {
+            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(26), dp(26)).apply {
                 gravity = Gravity.CENTER
             })
-            item.addView(label(tab, 11, if (active) teal else muted, active).apply {
+            item.addView(label(tab, 12, if (active) teal else muted, active).apply {
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 letterSpacing = 0f
@@ -299,8 +373,13 @@ class MainActivity : Activity() {
     }
 
     private fun label(text: String, size: Int, color: Int, bold: Boolean = false) = TextView(this).apply {
-        this.text = text; textSize = size.toFloat(); setTextColor(color)
-        if (bold) setTypeface(null, Typeface.BOLD)
+        this.text = text
+        textSize = size.toFloat()
+        setTextColor(color)
+        includeFontPadding = false
+        typeface = if (bold) Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            else Typeface.create("sans-serif", Typeface.NORMAL)
+        setLineSpacing(dp(2).toFloat(), 1f)
     }
 
     private fun circle(size: Int): View = View(this).apply { background = rounded(pale, size / 2) }
@@ -309,8 +388,8 @@ class MainActivity : Activity() {
         if (stroke != null) setStroke(dp(1), stroke)
     }
     private fun smallButton(text: String) = Button(this).apply {
-        this.text = text; isAllCaps = false; textSize = 13f; setTextColor(ink); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); includeFontPadding = false
-        background = rounded(pale, 8); setPadding(dp(4), 0, dp(4), 0)
+        this.text = text; isAllCaps = false; textSize = 13f; setTextColor(teal); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); includeFontPadding = false
+        background = rounded(softBlue, 8); setPadding(dp(8), 0, dp(8), 0)
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
