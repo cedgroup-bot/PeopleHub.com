@@ -146,7 +146,68 @@ class MainActivity : Activity() {
         composer.addView(prompt, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
         prompt.setOnClickListener { open("Create post") }
         section(composer, Color.WHITE, 8)
+        stories()
         repeat(3) { postCard() }
+    }
+
+    private fun stories() {
+        val block = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(13), 0, dp(13))
+            setBackgroundColor(Color.WHITE)
+        }
+        block.addView(label("Stories", 18, ink, true).apply {
+            setPadding(0, 0, 0, dp(11))
+        })
+        val strip = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+        }
+        val tiles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tiles.addView(storyTile("Your story", true), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
+        listOf("Alex Morgan", "Jamie Lee", "Taylor Cruz", "Sam Rivera").forEach { name ->
+            tiles.addView(storyTile(name, false), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
+        }
+        strip.addView(tiles)
+        block.addView(strip)
+        section(block, Color.WHITE, 8)
+    }
+
+    private fun storyTile(name: String, ownStory: Boolean): View {
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(7), dp(10), dp(7), dp(9))
+            background = rounded(if (ownStory) Color.rgb(245, 247, 250) else Color.rgb(238, 243, 250), 12)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { open(if (ownStory) "Create story" else "Story: $name") }
+        }
+        val ring = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.WHITE, 32, if (ownStory) divider else teal)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val avatar = TextView(this).apply {
+            text = if (ownStory) "+" else name.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("")
+            textSize = if (ownStory) 29f else 15f
+            gravity = Gravity.CENTER
+            setTextColor(if (ownStory) teal else Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = rounded(if (ownStory) softBlue else Color.rgb(85, 143, 210), 28)
+        }
+        ring.addView(avatar, LinearLayout.LayoutParams(dp(54), dp(54)))
+        tile.addView(ring, LinearLayout.LayoutParams(dp(64), dp(64)))
+        tile.addView(label(name, 12, ink, true).apply {
+            gravity = Gravity.CENTER
+            maxLines = 2
+            setPadding(0, dp(9), 0, 0)
+        }, LinearLayout.LayoutParams(-1, -2))
+        if (ownStory) tile.addView(label("Share a moment", 10, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        })
+        return tile
     }
 
     private fun postCard() {
