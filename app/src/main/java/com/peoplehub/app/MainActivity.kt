@@ -105,7 +105,7 @@ class MainActivity : Activity() {
             "Friends" -> "Find people and manage your connections."
             "Channel" -> "Discover and follow channels."
             "Profile" -> "Your profile and personal posts."
-            "Menu" -> "Settings, privacy, pages, groups, notifications and account options."
+            "Menu" -> "Settings, privacy, messages, pages, groups, notifications and account options."
             "Messenger" -> "Your conversations will appear here."
             else -> "Welcome to PeopleHub."
         }
@@ -116,8 +116,14 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, 0)
         })
         if (tab == "Menu") {
-            listOf("Settings & privacy", "Pages", "Groups", "Notifications", "Log out").forEach { label ->
-                content.addView(Button(this).apply { text = label; isAllCaps = false })
+            listOf("Settings & privacy", "Pages", "Groups", "Notifications", "Messages", "Log out").forEach { label ->
+                content.addView(Button(this).apply {
+                    text = label
+                    isAllCaps = false
+                    setOnClickListener {
+                        if (label == "Messages") showTab("Messenger")
+                    }
+                })
             }
         }
         buildNavigationSelection()
