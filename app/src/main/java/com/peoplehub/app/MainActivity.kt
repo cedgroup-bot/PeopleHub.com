@@ -30,12 +30,12 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
-        root.addView(header(), LinearLayout.LayoutParams(-1, dp(58)))
+        root.addView(header(), LinearLayout.LayoutParams(-1, dp(56)))
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
         scroll.addView(page)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE); elevation = dp(6).toFloat() }
+        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(5), dp(6), dp(5)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(66)))
         setContentView(root)
         render()
@@ -47,15 +47,25 @@ class MainActivity : Activity() {
         setPadding(dp(18), 0, dp(12), 0)
         setBackgroundColor(Color.WHITE)
         addView(label("PeopleHub", 24, teal, true), LinearLayout.LayoutParams(0, -2, 1f))
-        addView(action("◯") { open("Messenger") })
-        addView(action("↗") { open("Share") })
-        addView(action("⋮") { open("Menu") })
+        addView(action("⌕", "Search") { open("Search") })
+        addView(action("✉", "Messages") { open("Messenger") })
+        addView(action("☰", "Menu") { open("Menu") })
     }
 
-    private fun action(text: String, click: () -> Unit) = TextView(this).apply {
-        this.text = text; textSize = 25f; gravity = Gravity.CENTER; setTextColor(ink)
+    private fun action(text: String, description: String, click: () -> Unit) = TextView(this).apply {
+        this.text = text; textSize = 24f; gravity = Gravity.CENTER; setTextColor(ink)
+        contentDescription = description
+        background = selectableItemBackgroundBorderless()
         setOnClickListener { click() }
-        layoutParams = LinearLayout.LayoutParams(dp(42), -1)
+        layoutParams = LinearLayout.LayoutParams(dp(44), -1)
+    }
+
+    private fun selectableItemBackgroundBorderless(): android.graphics.drawable.Drawable? {
+        val attrs = intArrayOf(android.R.attr.selectableItemBackgroundBorderless)
+        val typedArray = obtainStyledAttributes(attrs)
+        val drawable = typedArray.getDrawable(0)
+        typedArray.recycle()
+        return drawable
     }
 
     private fun open(tab: String) { selected = tab; render() }
@@ -171,9 +181,9 @@ class MainActivity : Activity() {
 
     private fun menu() {
         heading("Menu", "Your shortcuts, communities and account settings.")
-        menuGroup("Chat and channels", listOf("Chats", "Create channel"))
-        menuGroup("Shortcuts", listOf("Saved", "Groups", "Events", "Memories", "Pages", "Notifications"))
-        menuGroup("Account", listOf("Settings and privacy", "Help and support", "Log out"))
+        menuGroup("Messages", listOf("Messages"))
+        menuGroup("Your shortcuts", listOf("Pages", "Groups", "Notifications"))
+        menuGroup("Settings and account", listOf("Security and privacy", "Settings", "Log out"))
     }
 
     private fun menuGroup(title: String, items: List<String>) {
@@ -183,7 +193,7 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(15), 0, dp(15)) }
             row.addView(label(item, 16, ink), LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(label("›", 25, muted))
-            row.setOnClickListener { open(if (item == "Chats") "Messenger" else item) }
+            row.setOnClickListener { open(if (item == "Messages") "Messenger" else item) }
             group.addView(row)
             group.addView(View(this).apply { setBackgroundColor(Color.rgb(225, 230, 229)) }, LinearLayout.LayoutParams(-1, dp(1)))
         }
@@ -197,12 +207,21 @@ class MainActivity : Activity() {
 
     private fun buildNav() {
         nav.removeAllViews()
-        listOf("Feed", "Friends", "Channel", "Profile", "Menu").forEach { tab ->
-            val symbol = when (tab) { "Feed" -> "⌂"; "Friends" -> "♧"; "Channel" -> "▷"; "Profile" -> "♙"; else -> "☰" }
-            val item = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setOnClickListener { open(tab) } }
-            item.addView(label(symbol, 24, if (selected == tab) teal else muted, true).apply { gravity = Gravity.CENTER })
-            item.addView(label(tab, 11, if (selected == tab) teal else muted).apply { gravity = Gravity.CENTER })
-            nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
+        listOf("Feed", "Friends", "Channel", "Profile").forEach { tab ->
+            val active = selected == tab
+            val symbol = when (tab) { "Feed" -> "⌂"; "Friends" -> "♧"; "Channel" -> "▷"; else -> "♙" }
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                background = if (active) rounded(Color.rgb(229, 244, 242), 14) else selectableItemBackgroundBorderless()
+                contentDescription = tab
+                setOnClickListener { open(tab) }
+            }
+            item.addView(label(symbol, 23, if (active) teal else muted, true).apply { gravity = Gravity.CENTER })
+            item.addView(label(tab, 11, if (active) teal else muted, active).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
+            nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
     }
 
