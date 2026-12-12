@@ -13,11 +13,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
-    private val teal = Color.rgb(20, 128, 128)
-    private val ink = Color.rgb(25, 39, 38)
-    private val muted = Color.rgb(105, 119, 117)
-    private val pale = Color.rgb(226, 237, 235)
-    private val canvas = Color.rgb(239, 246, 245)
+    private val teal = Color.rgb(8, 102, 255)
+    private val ink = Color.rgb(28, 30, 33)
+    private val muted = Color.rgb(101, 103, 107)
+    private val pale = Color.rgb(228, 230, 235)
+    private val canvas = Color.rgb(240, 242, 245)
     private lateinit var page: LinearLayout
     private lateinit var nav: LinearLayout
     private var selected = "Feed"
@@ -30,12 +30,12 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
-        root.addView(header(), LinearLayout.LayoutParams(-1, dp(56)))
+        root.addView(header(), LinearLayout.LayoutParams(-1, dp(54)))
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
         scroll.addView(page)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(5), dp(6), dp(5)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
+        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(3), dp(4), dp(3)); setBackgroundColor(Color.WHITE); elevation = dp(5).toFloat() }
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(66)))
         setContentView(root)
         render()
@@ -44,16 +44,19 @@ class MainActivity : Activity() {
     private fun header(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         orientation = LinearLayout.HORIZONTAL
-        setPadding(dp(18), 0, dp(12), 0)
+        setPadding(dp(16), 0, dp(8), 0)
         setBackgroundColor(Color.WHITE)
-        addView(label("PeopleHub", 24, teal, true), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(label("PeopleHub", 22, teal, true).apply {
+            letterSpacing = -0.02f
+            includeFontPadding = false
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         addView(action("⌕", "Search") { open("Search") })
         addView(action("✉", "Messages") { open("Messenger") })
         addView(action("☰", "Menu") { open("Menu") })
     }
 
     private fun action(text: String, description: String, click: () -> Unit) = TextView(this).apply {
-        this.text = text; textSize = 24f; gravity = Gravity.CENTER; setTextColor(ink)
+        this.text = text; textSize = 22f; gravity = Gravity.CENTER; setTextColor(ink); includeFontPadding = false
         contentDescription = description
         background = selectableItemBackgroundBorderless()
         setOnClickListener { click() }
@@ -84,8 +87,8 @@ class MainActivity : Activity() {
     }
 
     private fun heading(title: String, note: String? = null) {
-        section(label(title, 23, ink, true), Color.WHITE)
-        if (note != null) section(label(note, 14, muted), Color.rgb(241, 247, 246), 16)
+        section(label(title, 20, ink, true).apply { includeFontPadding = false }, Color.WHITE)
+        if (note != null) section(label(note, 13, muted), Color.rgb(241, 247, 246), 16)
     }
 
     private fun feed() {
@@ -209,19 +212,37 @@ class MainActivity : Activity() {
         nav.removeAllViews()
         listOf("Feed", "Friends", "Channel", "Profile").forEach { tab ->
             val active = selected == tab
-            val symbol = when (tab) { "Feed" -> "⌂"; "Friends" -> "♧"; "Channel" -> "▷"; else -> "♙" }
+            val symbol = when (tab) {
+                "Feed" -> "⌂"
+                "Friends" -> "♧"
+                "Channel" -> "▷"
+                else -> "●"
+            }
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
-                background = if (active) rounded(Color.rgb(229, 244, 242), 14) else selectableItemBackgroundBorderless()
+                background = selectableItemBackgroundBorderless()
                 contentDescription = tab
                 setOnClickListener { open(tab) }
+                setPadding(0, dp(3), 0, dp(2))
             }
-            item.addView(label(symbol, 23, if (active) teal else muted, true).apply { gravity = Gravity.CENTER })
-            item.addView(label(tab, 11, if (active) teal else muted, active).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
-            nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+            item.addView(label(symbol, 22, if (active) teal else muted, true).apply {
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+            }, LinearLayout.LayoutParams(-1, dp(27)))
+            item.addView(label(tab, 11, if (active) teal else muted, active).apply {
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                letterSpacing = 0f
+            }, LinearLayout.LayoutParams(-1, dp(18)))
+            if (active) item.addView(View(this).apply {
+                setBackgroundColor(teal)
+            }, LinearLayout.LayoutParams(dp(30), dp(3)).apply { topMargin = dp(2) })
+            nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                setMargins(dp(2), 0, dp(2), 0)
+            })
         }
     }
 
@@ -243,7 +264,7 @@ class MainActivity : Activity() {
         if (stroke != null) setStroke(dp(1), stroke)
     }
     private fun smallButton(text: String) = Button(this).apply {
-        this.text = text; isAllCaps = false; textSize = 13f; setTextColor(ink)
+        this.text = text; isAllCaps = false; textSize = 13f; setTextColor(ink); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); includeFontPadding = false
         background = rounded(pale, 8); setPadding(dp(4), 0, dp(4), 0)
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
