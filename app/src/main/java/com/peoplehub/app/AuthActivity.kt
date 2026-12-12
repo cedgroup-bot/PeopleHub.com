@@ -97,7 +97,7 @@ class AuthActivity : Activity() {
     private fun field(hintText: String) = EditText(this).apply {
         hint = hintText
         textSize = 16f
-        singleLine = true
+        setSingleLine(true)
         setTextColor(ink)
         setHintTextColor(muted)
         setPadding(dp(15), 0, dp(15), 0)
