@@ -12,14 +12,11 @@ import org.json.JSONObject
 object FirebaseAuthSession {
     private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
 
+    @Suppress("UNUSED_PARAMETER")
     fun hasSession(context: Context): Boolean {
-        val user = auth.currentUser ?: return false
-        return try {
-            Tasks.await(user.reload())
-            user.isEmailVerified
-        } catch (_: Exception) {
-            false
-        }
+        // signIn() refreshes Firebase and verifies the account before returning.
+        // Avoid a second network refresh during activity routing.
+        return auth.currentUser?.isEmailVerified == true
     }
 
     fun hasUnverifiedSession(): Boolean {
