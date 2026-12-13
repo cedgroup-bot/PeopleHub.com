@@ -34,9 +34,35 @@ jobs:
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          test -n "$RELEASE_KEYSTORE_BASE64" || { echo "Missing RELEASE_KEYSTORE_BASE64 secret"; exit 1; }
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/peoplehub-release.jks"
+          set -euo pipefail
+          test -n "$RELEASE_KEYSTORE_BASE64" || { echo "::error::Missing RELEASE_KEYSTORE_BASE64 secret"; exit 1; }
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/peoplehub-release.jks"
           test -s "$RUNNER_TEMP/peoplehub-release.jks"
+          echo "Keystore decoded; byte count: $(wc -c < "$RUNNER_TEMP/peoplehub-release.jks")"
+
+      - name: Validate keystore and private-key credentials
+        env:
+          RELEASE_STORE_FILE: ${{ runner.temp }}/peoplehub-release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_STORE_PASSWORD" || { echo "::error::Missing RELEASE_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$RELEASE_KEY_ALIAS" || { echo "::error::Missing RELEASE_KEY_ALIAS"; exit 1; }
+          test -n "$RELEASE_KEY_PASSWORD" || { echo "::error::Missing RELEASE_KEY_PASSWORD"; exit 1; }
+
+          keytool -list -keystore "$RELEASE_STORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" > "$RUNNER_TEMP/keystore-list.txt"
+          if ! grep -Fq "$RELEASE_KEY_ALIAS" "$RUNNER_TEMP/keystore-list.txt"; then
+            echo "::error::RELEASE_KEY_ALIAS does not exist in this keystore"
+            exit 1
+          fi
+
+          # Requesting a certificate proves that keytool can decrypt/use the private key.
+          keytool -certreq -alias "$RELEASE_KEY_ALIAS" -keystore "$RELEASE_STORE_FILE" \
+            -storepass "$RELEASE_STORE_PASSWORD" -keypass "$RELEASE_KEY_PASSWORD" \
+            -file "$RUNNER_TEMP/peoplehub-signing-preflight.csr" >/dev/null
+          echo "Keystore password, alias, and private-key password validated."
 
       - name: Build signed release APK
         env:
@@ -44,14 +70,11 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          test -n "$RELEASE_STORE_PASSWORD"
-          test -n "$RELEASE_KEY_ALIAS"
-          test -n "$RELEASE_KEY_PASSWORD"
-          gradle --no-daemon assembleRelease
+        run: gradle --no-daemon assembleRelease
 
       - name: Verify APK signature
         run: |
+          set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
