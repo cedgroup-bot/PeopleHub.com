@@ -132,7 +132,21 @@ jobs:
           EOF
 
           test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN secret"; exit 1; }
-          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+
+          # Fail early with a clear diagnosis if the PAT cannot access the private destination repo.
+          if ! REPO_INFO="$(gh api "repos/$TARGET_REPO" 2>&1)"; then
+            echo "::error::PEOPLEHUB_RELEASES_TOKEN cannot read $TARGET_REPO. Give the token access to this repository and Contents: Read and write, then update the Actions secret."
+            echo "$REPO_INFO"
+            exit 1
+          fi
+          CAN_PUSH="$(printf '%s' "$REPO_INFO" | jq -r '.permissions.push // false')"
+          if [ "$CAN_PUSH" != "true" ]; then
+            echo "::error::PEOPLEHUB_RELEASES_TOKEN can read $TARGET_REPO but does not have push/write access. Grant Contents: Read and write."
+            exit 1
+          fi
+
+          # Distinguish a missing release (404) from authentication/permission failures.
+          if gh api "repos/$TARGET_REPO/releases/tags/$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --repo "$TARGET_REPO" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
             gh release upload "$TAG" "$APK#PeopleHub.apk" --repo "$TARGET_REPO" --clobber
           else
