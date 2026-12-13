@@ -81,8 +81,8 @@ jobs:
         id: version
         run: |
           set -euo pipefail
-          VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode = \\([0-9][0-9]*\\)$/\\1/p' app/build.gradle.kts | head -n 1)"
-          VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName = "\\([^"]*\\)"$/\\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_CODE="$(awk -F= '/versionCode[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2; exit}' app/build.gradle.kts)"
+          VERSION_NAME="$(awk -F\' '/versionName[[:space:]]*=/ {print $2; exit}' app/build.gradle.kts)"
           test -n "$VERSION_CODE" && test -n "$VERSION_NAME"
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           test "$TAG" = "v$VERSION_NAME" || { echo "::error::Tag $TAG must match app version v$VERSION_NAME"; exit 1; }
