@@ -44,7 +44,10 @@ jobs:
             echo "::error::Missing FIREBASE_SERVICE_ACCOUNT_PEOPLEHUB_BDC03 GitHub Actions secret."
             exit 1
           }
+          # Log non-secret identity metadata only; never print credential contents.
+          node -e 'const c=JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT); if(c.type!=="service_account" || !c.client_email) process.exit(1); console.log("Firebase deploy service account:", c.client_email); console.log("Credential project:", c.project_id || "not specified");'
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
+          chmod 600 "$RUNNER_TEMP/firebase-service-account.json"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
 
       - name: Deploy automatic Firebase Auth claim trigger
