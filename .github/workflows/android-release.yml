@@ -108,7 +108,8 @@ jobs:
 
       - name: Publish APK and updater metadata
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
+          TARGET_REPO: cedgroup-bot/PeopleHub-Releases
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
@@ -126,10 +127,11 @@ jobs:
           mandatory: $MANDATORY
           EOF
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
-            gh release upload "$TAG" "$APK#PeopleHub.apk" --clobber
+          test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN secret"; exit 1; }
+          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$TARGET_REPO" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release upload "$TAG" "$APK#PeopleHub.apk" --repo "$TARGET_REPO" --clobber
           else
-            gh release create "$TAG" "$APK#PeopleHub.apk" --title "$TAG" \
+            gh release create "$TAG" "$APK#PeopleHub.apk" --repo "$TARGET_REPO" --title "$TAG" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
