@@ -31,7 +31,7 @@ class AuthActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (SupabaseAuth.hasSession(this)) {
+        if (FirebaseAuthSession.hasSession(this)) {
             openApp()
             return
         }
@@ -149,14 +149,14 @@ class AuthActivity : Activity() {
         worker.execute {
             try {
                 val result = if (isSignUp) {
-                    SupabaseAuth.signUp(this, address, secret, name)
+                    FirebaseAuthSession.signUp(this, address, secret, name)
                 } else {
-                    SupabaseAuth.signIn(this, address, secret)
+                    FirebaseAuthSession.signIn(this, address, secret)
                 }
                 runOnUiThread {
                     submit.isEnabled = true
                     submit.text = if (isSignUp) "Create account" else "Log in"
-                    if (SupabaseAuth.hasSession(this)) {
+                    if (FirebaseAuthSession.hasSession(this)) {
                         openApp()
                     } else if (isSignUp && result.has("user")) {
                         message.text = "Account created. Check your inbox and Spam folder for the confirmation email."
@@ -185,7 +185,7 @@ class AuthActivity : Activity() {
         message.text = "Requesting another confirmation email…"
         worker.execute {
             try {
-                SupabaseAuth.resendSignupConfirmation(address)
+                FirebaseAuthSession.resendSignupConfirmation(address)
                 runOnUiThread {
                     resendConfirmation.isEnabled = true
                     message.text = "Confirmation email request sent. Check Inbox and Spam. If no email arrives, check Supabase SMTP settings."
