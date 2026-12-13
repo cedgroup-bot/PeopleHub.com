@@ -87,6 +87,13 @@ object SupabaseAuth {
         return response
     }
 
+    fun resendSignupConfirmation(email: String): JSONObject {
+        val body = JSONObject()
+            .put("type", "signup")
+            .put("email", email.trim())
+        return request("/auth/v1/resend", "POST", body, null)
+    }
+
     fun signIn(context: Context, email: String, password: String): JSONObject {
         val body = JSONObject().put("email", email).put("password", password)
         val response = request("/auth/v1/token?grant_type=password", "POST", body, null)
