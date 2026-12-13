@@ -56,8 +56,18 @@ jobs:
           STORE_TYPE="$(sed -n 's/^Keystore type: //p' "$RUNNER_TEMP/keystore-details.txt" | head -n 1 | tr '[:lower:]' '[:upper:]')"
           test -n "$STORE_TYPE" || { echo "::error::Could not determine keystore type from keytool"; exit 1; }
           case "$STORE_TYPE" in
-            JKS|PKCS12) ;;
-            *) echo "::error::Unsupported keystore type: $STORE_TYPE"; exit 1 ;;
+            JKS)
+              EFFECTIVE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD"
+              ;;
+            PKCS12)
+              # PKCS12 key entries use the keystore password; keytool ignores a distinct key password.
+              EFFECTIVE_KEY_PASSWORD="$RELEASE_STORE_PASSWORD"
+              echo "PKCS12 detected: using store password for private-key signing (required by PKCS12)."
+              ;;
+            *)
+              echo "::error::Unsupported keystore type: $STORE_TYPE"
+              exit 1
+              ;;
           esac
 
           if ! grep -Fq "$RELEASE_KEY_ALIAS" "$RUNNER_TEMP/keystore-details.txt"; then
@@ -66,18 +76,18 @@ jobs:
           fi
 
           keytool -certreq -alias "$RELEASE_KEY_ALIAS" -keystore "$RELEASE_STORE_FILE" \
-            -storepass "$RELEASE_STORE_PASSWORD" -keypass "$RELEASE_KEY_PASSWORD" \
+            -storepass "$RELEASE_STORE_PASSWORD" -keypass "$EFFECTIVE_KEY_PASSWORD" \
             -file "$RUNNER_TEMP/peoplehub-signing-preflight.csr" >/dev/null
 
           echo "RELEASE_STORE_TYPE=$STORE_TYPE" >> "$GITHUB_ENV"
-          echo "Validated keystore format: $STORE_TYPE; alias and private-key credentials validated."
+          echo "RELEASE_KEY_PASSWORD=$EFFECTIVE_KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "Validated keystore format: $STORE_TYPE and alias; effective private-key password prepared."
 
       - name: Build signed release APK
         env:
           RELEASE_STORE_FILE: ${{ runner.temp }}/peoplehub-release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           RELEASE_STORE_TYPE: ${{ env.RELEASE_STORE_TYPE }}
         run: gradle --no-daemon assembleRelease
 
