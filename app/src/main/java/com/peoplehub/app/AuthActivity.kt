@@ -103,6 +103,11 @@ class AuthActivity : Activity() {
         }
         content.addView(resendConfirmation)
         setContentView(scroll)
+        FirebaseAuthSession.pendingVerificationEmail()?.let { pendingEmail ->
+            email.setText(pendingEmail)
+            message.text = "Please verify your email address before using PeopleHub. Check Inbox and Spam."
+            resendConfirmation.visibility = View.VISIBLE
+        }
         // Keep signed-out users eligible for security and feature updates too.
         GitHubReleaseUpdater.check(this)
     }
@@ -160,8 +165,12 @@ class AuthActivity : Activity() {
                     submit.text = if (isSignUp) "Create account" else "Log in"
                     if (FirebaseAuthSession.hasSession(this)) {
                         openApp()
-                    } else if (isSignUp && result.has("user")) {
-                        message.text = "Account created. Check your inbox and Spam folder for the confirmation email."
+                    } else if (result.has("user") && result.optBoolean("emailVerified", false).not()) {
+                        message.text = if (isSignUp) {
+                            "Account created. Verify your email before logging in. Check Inbox and Spam."
+                        } else {
+                            "Your email is not verified yet. Check Inbox and Spam, then log in again."
+                        }
                         resendConfirmation.visibility = View.VISIBLE
                     } else {
                         message.text = "Authentication completed. Please log in."

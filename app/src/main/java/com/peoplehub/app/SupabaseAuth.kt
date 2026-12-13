@@ -12,7 +12,11 @@ import org.json.JSONObject
 object FirebaseAuthSession {
     private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
 
-    fun hasSession(context: Context): Boolean = auth.currentUser != null
+    fun hasSession(context: Context): Boolean = auth.currentUser?.isEmailVerified == true
+
+    fun pendingVerificationEmail(): String? = auth.currentUser
+        ?.takeIf { !it.isEmailVerified }
+        ?.email
 
     fun signUp(context: Context, email: String, password: String, displayName: String): JSONObject {
         val result = Tasks.await(auth.createUserWithEmailAndPassword(email.trim(), password))
@@ -28,7 +32,11 @@ object FirebaseAuthSession {
     fun signIn(context: Context, email: String, password: String): JSONObject {
         val result = Tasks.await(auth.signInWithEmailAndPassword(email.trim(), password))
         val user = result.user ?: throw IllegalStateException("Firebase did not return a signed-in user.")
-        return JSONObject().put("user", JSONObject().put("uid", user.uid).put("email", user.email))
+        Tasks.await(user.reload())
+        val verified = auth.currentUser?.isEmailVerified == true
+        return JSONObject()
+            .put("user", JSONObject().put("uid", user.uid).put("email", user.email))
+            .put("emailVerified", verified)
     }
 
     fun resendSignupConfirmation(email: String): JSONObject {
