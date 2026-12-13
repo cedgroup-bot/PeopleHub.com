@@ -104,6 +104,11 @@ object FirebaseAuthSession {
             throw IllegalStateException("This account token is not issued by the PeopleHub Firebase project.")
         }
         if (payload.optString("role") != "authenticated") {
+            // A scheduled Firebase Admin claim sync may have updated this account
+            // after the SDK cached its previous ID token. Refresh once before failing.
+            if (!forceRefresh) {
+                return getSupabaseAccessToken(forceRefresh = true)
+            }
             throw IllegalStateException(
                 "Your account is not yet enabled for PeopleHub data services. Please try again after account access has been updated."
             )
