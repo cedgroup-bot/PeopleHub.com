@@ -26,7 +26,7 @@ class MainActivity : Activity() {
     private val softBlue = Color.rgb(231, 243, 255)
     private lateinit var page: LinearLayout
     private lateinit var nav: LinearLayout
-    private var selected = "Feed"
+    private var selected = "Home"
     private var channelFilter = "For you"
     private var profileTab = "Posts"
 
@@ -117,9 +117,9 @@ class MainActivity : Activity() {
     private fun render() {
         page.removeAllViews()
         when (selected) {
-            "Feed" -> feed()
-            "Friends" -> friends()
-            "Channel" -> channels()
+            "Home" -> feed()
+            "People" -> friends()
+            "Videos" -> channels()
             "Profile" -> profile()
             "Menu" -> menu()
             else -> simpleScreen(selected)
@@ -144,7 +144,7 @@ class MainActivity : Activity() {
     }
 
     private fun feed() {
-        heading("Feed", "Your latest updates from friends and channels.")
+        heading("Home", "Your latest updates from friends and channels.")
         val composer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
         composer.addView(circle(48), LinearLayout.LayoutParams(dp(48), dp(48)))
         val prompt = label("What's on your mind?", 16, muted)
@@ -254,7 +254,7 @@ class MainActivity : Activity() {
     }
 
     private fun friends() {
-        heading("Friends", "Requests and suggestions")
+        heading("People", "Requests and suggestions")
         section(label("Friend requests", 19, ink, true), Color.WHITE)
         repeat(2) { personRow("Friend request", "Confirm", "Delete") }
         section(label("People you may know", 19, ink, true), Color.WHITE, 8)
@@ -275,7 +275,7 @@ class MainActivity : Activity() {
     }
 
     private fun channels() {
-        heading("Channels", "Discover videos and channels from your community.")
+        heading("Videos", "Discover videos and channels from your community.")
         val filters = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(12), dp(8), dp(12)); setBackgroundColor(Color.WHITE) }
         listOf("For you", "Following", "Live", "Saved").forEach { value ->
             filters.addView(label(value, 13, if (channelFilter == value) Color.WHITE else ink, true).apply {
@@ -386,14 +386,14 @@ class MainActivity : Activity() {
             canvas.scale(scale, scale)
             val path = Path()
             when (name) {
-                "Feed" -> {
+                "Home" -> {
                     path.moveTo(3f, 10.5f); path.lineTo(12f, 3f); path.lineTo(21f, 10.5f)
                     path.moveTo(5.5f, 9.5f); path.lineTo(5.5f, 20f); path.lineTo(10f, 20f)
                     path.lineTo(10f, 14f); path.lineTo(14f, 14f); path.lineTo(14f, 20f)
                     path.lineTo(18.5f, 20f); path.lineTo(18.5f, 9.5f)
                     canvas.drawPath(path, paint)
                 }
-                "Friends" -> {
+                "People" -> {
                     canvas.drawCircle(9f, 8f, 3f, paint)
                     canvas.drawCircle(17f, 9f, 2.4f, paint)
                     path.moveTo(3f, 20f); path.cubicTo(3f, 15f, 6f, 13f, 9f, 13f)
@@ -401,7 +401,7 @@ class MainActivity : Activity() {
                     path.moveTo(14f, 14f); path.cubicTo(18f, 13.5f, 21f, 16f, 21f, 20f)
                     canvas.drawPath(path, paint)
                 }
-                "Channel" -> {
+                "Videos" -> {
                     canvas.drawRoundRect(2.5f, 4.5f, 21.5f, 19.5f, 3f, 3f, paint)
                     path.moveTo(10f, 8.5f); path.lineTo(16f, 12f); path.lineTo(10f, 15.5f); path.close()
                     canvas.drawPath(path, paint)
@@ -419,7 +419,7 @@ class MainActivity : Activity() {
 
     private fun buildNav() {
         nav.removeAllViews()
-        listOf("Feed", "Friends", "Channel", "Profile").forEach { tab ->
+        listOf("Home", "People", "Videos", "Profile").forEach { tab ->
             val active = selected == tab
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
