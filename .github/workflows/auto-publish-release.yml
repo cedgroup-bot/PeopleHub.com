@@ -48,8 +48,8 @@ jobs:
           }
           NEXT_CODE=$((CODE + 1))
           NEXT_NAME="$MAJOR.$MINOR.$((PATCH + 1))"
-          sed -i -E "s/^([[:space:]]*versionCode[[:space:]]*=[[:space:]]*)[0-9]+/\${1}$NEXT_CODE/" "$FILE"
-          sed -i -E "s/^([[:space:]]*versionName[[:space:]]*=[[:space:]]*)\"[^\"]+\"/\${1}\"$NEXT_NAME\"/" "$FILE"
+          sed -i -E "s/^([[:space:]]*versionCode[[:space:]]*=[[:space:]]*)[0-9]+/\\1$NEXT_CODE/" "$FILE"
+          sed -i -E "s/^([[:space:]]*versionName[[:space:]]*=[[:space:]]*)\"[^\"]+\"/\\1\"$NEXT_NAME\"/" "$FILE"
           grep -q "versionCode = $NEXT_CODE" "$FILE"
           grep -q "versionName = \"$NEXT_NAME\"" "$FILE"
           echo "version_code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
