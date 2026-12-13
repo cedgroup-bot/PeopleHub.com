@@ -10,7 +10,8 @@ android {
 
     defaultConfig {
         applicationId = "com.peoplehub.app"
-        minSdk = 23
+        // Firebase Authentication 25.0.0 requires Android API 24 or newer.
+        minSdk = 24
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
@@ -26,9 +27,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
 
-    kotlinOptions {
-        jvmTarget = "17"
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
