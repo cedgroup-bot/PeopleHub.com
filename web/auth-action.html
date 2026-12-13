@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#1769e0">
+<title>Verify your email · PeopleHub</title>
+<style>
+:root{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}
+main{width:min(100%,440px);background:#fff;border:1px solid #e6ebf3;border-radius:24px;padding:36px 30px;box-shadow:0 18px 55px #1b376314;text-align:center}
+.mark{width:58px;height:58px;margin:0 auto 18px;border-radius:18px;background:#1769e0;color:#fff;display:grid;place-items:center;font-size:27px;font-weight:800}
+h1{font-size:25px;line-height:1.2;margin:0 0 12px}p{color:#65718a;line-height:1.6;margin:0 0 22px;font-size:15px}
+.status{min-height:22px;font-size:14px;color:#65718a;margin:16px 0 0}.fine{font-size:12px;margin-top:22px;color:#8993a6}
+.error{color:#b42318}.success{color:#147a43}
+</style></head><body><main>
+<div class="mark" aria-hidden="true">P</div>
+<h1 id="heading">Confirming your email</h1>
+<p id="description">Please wait while we securely verify your email address.</p>
+<div id="status" class="status" role="status" aria-live="polite">Connecting securely…</div>
+<p class="fine">PeopleHub · Connect with your community.</p>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import {getAuth,applyActionCode} from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+const heading=document.getElementById("heading"),description=document.getElementById("description"),status=document.getElementById("status");
+const params=new URLSearchParams(location.search),mode=params.get("mode"),code=params.get("oobCode"),apiKey=params.get("apiKey");
+function fail(message){heading.textContent="Verification link unavailable";description.textContent=message;status.textContent="Request a new verification email from PeopleHub and open the newest link.";status.className="status error";}
+async function run(){
+ if(mode!=="verifyEmail"||!code||!apiKey){fail("This link is incomplete or is not an email-verification link.");return;}
+ status.textContent="Verifying your email securely…";
+ try{
+  const app=initializeApp({apiKey,authDomain:"peoplehub-bdc03.firebaseapp.com",projectId:"peoplehub-bdc03"});
+  await applyActionCode(getAuth(app),code);
+  heading.textContent="Email verified!";
+  description.textContent="Your PeopleHub email address is now confirmed. Return to the PeopleHub app and log in.";
+  status.textContent="Verification successful.";status.className="status success";
+  history.replaceState({},"",location.pathname);
+ }catch(error){
+  const c=String(error?.code||"");
+  if(c.includes("expired"))fail("This verification link has expired.");
+  else if(c.includes("invalid-action-code"))fail("This link has already been used or is no longer valid.");
+  else fail("We couldn't verify this email right now. Check your connection and request a fresh link if needed.");
+ }
+}
+run();
+</script></main></body></html>
