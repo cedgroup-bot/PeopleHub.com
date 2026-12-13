@@ -41,7 +41,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas); fitsSystemWindows = true }
-        root.addView(header(), LinearLayout.LayoutParams(-1, dp(58)))
+        root.addView(header(), LinearLayout.LayoutParams(-1, dp(64)))
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
         scroll.addView(page)
@@ -58,11 +58,20 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         setPadding(dp(16), 0, dp(8), 0)
         setBackgroundColor(Color.WHITE)
-        elevation = dp(1).toFloat()
-        addView(label("PeopleHub", 25, teal, true).apply {
-            letterSpacing = -0.035f
+        elevation = dp(2).toFloat()
+        val brand = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brand.addView(label("PeopleHub", 24, teal, true).apply {
+            letterSpacing = -0.04f
             includeFontPadding = false
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        brand.addView(label("Connect. Share. Belong.", 10, muted).apply {
+            letterSpacing = 0.025f
+            setPadding(0, dp(2), 0, 0)
+        })
+        addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         addView(action("Search", "Search") { open("Search") })
         addView(action("Messages", "Messages") { open("Messenger") })
         addView(action("Menu", "Menu") { open("Menu") })
@@ -71,13 +80,19 @@ class MainActivity : Activity() {
     private fun action(name: String, description: String, click: () -> Unit): View =
         LinearLayout(this).apply {
             gravity = Gravity.CENTER
+            orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
             contentDescription = description
             background = selectableItemBackgroundBorderless()
-            addView(headerGlyph(name), LinearLayout.LayoutParams(dp(24), dp(24)))
+            addView(headerGlyph(name), LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                gravity = Gravity.CENTER
+            })
             setOnClickListener { click() }
-            layoutParams = LinearLayout.LayoutParams(dp(44), -1)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(48)).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                leftMargin = dp(2)
+            }
         }
 
     private fun headerGlyph(name: String): View = object : View(this) {
