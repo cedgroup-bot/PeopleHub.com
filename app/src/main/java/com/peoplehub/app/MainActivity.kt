@@ -160,13 +160,35 @@ class MainActivity : Activity() {
 
     private fun feed() {
         heading("Home", "Your latest updates from friends and channels.")
-        val composer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
-        composer.addView(circle(48), LinearLayout.LayoutParams(dp(48), dp(48)))
-        val prompt = label("What's on your mind?", 16, muted)
-        prompt.background = rounded(Color.WHITE, 28, Color.LTGRAY)
-        prompt.setPadding(dp(18), dp(12), dp(18), dp(12))
-        composer.addView(prompt, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+            setBackgroundColor(Color.WHITE)
+        }
+        val composeTop = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        composeTop.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        val prompt = label("What's on your mind?", 15, muted)
+        prompt.background = rounded(Color.rgb(247, 248, 250), 24)
+        prompt.setPadding(dp(16), dp(13), dp(16), dp(13))
+        composeTop.addView(prompt, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
         prompt.setOnClickListener { open("Create post") }
+        composeTop.setOnClickListener { open("Create post") }
+        composer.addView(composeTop)
+        composer.addView(View(this).apply { setBackgroundColor(divider) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(12) })
+        val composeActions = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        listOf("▧  Photo/video", "☺  Feeling/activity").forEachIndexed { index, actionText ->
+            composeActions.addView(label(actionText, 13, if (index == 0) Color.rgb(45, 155, 90) else Color.rgb(220, 145, 40), true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(5), dp(8), dp(5), dp(8))
+                background = selectableItemBackgroundBorderless()
+                setOnClickListener { open(if (index == 0) "Add photo or video" else "Add feeling") }
+            }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        }
+        composer.addView(composeActions)
         section(composer, Color.WHITE, 8)
         stories()
         repeat(3) { postCard() }
