@@ -25,6 +25,7 @@ class AuthActivity : Activity() {
     private lateinit var password: EditText
     private lateinit var submit: Button
     private lateinit var switchMode: TextView
+    private lateinit var forgotPassword: TextView
     private lateinit var message: TextView
     private lateinit var resendConfirmation: TextView
     private var isSignUp = false
@@ -77,6 +78,15 @@ class AuthActivity : Activity() {
             setOnClickListener { authenticate() }
         }
         content.addView(submit, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        forgotPassword = TextView(this).apply {
+            text = "Forgot password?"
+            textSize = 14f
+            setTextColor(blue)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(4))
+            setOnClickListener { sendPasswordReset() }
+        }
+        content.addView(forgotPassword)
         switchMode = TextView(this).apply {
             text = "Create a new account"
             textSize = 14f
@@ -126,6 +136,7 @@ class AuthActivity : Activity() {
         isSignUp = !isSignUp
         displayName.visibility = if (isSignUp) View.VISIBLE else View.GONE
         submit.text = if (isSignUp) "Create account" else "Log in"
+        forgotPassword.visibility = if (isSignUp) View.GONE else View.VISIBLE
         switchMode.text = if (isSignUp) "Already have an account? Log in" else "Create a new account"
         message.text = ""
         resendConfirmation.visibility = View.GONE
@@ -179,6 +190,32 @@ class AuthActivity : Activity() {
                     if (FirebaseAuthSession.hasUnverifiedSession()) {
                         resendConfirmation.visibility = View.VISIBLE
                     }
+                }
+            }
+        }
+    }
+
+    private fun sendPasswordReset() {
+        val address = email.text.toString().trim()
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches()) {
+            message.text = "Enter your registered email address first."
+            email.requestFocus()
+            return
+        }
+
+        forgotPassword.isEnabled = false
+        message.text = "Sending password reset email…"
+        worker.execute {
+            try {
+                FirebaseAuthSession.sendPasswordResetEmail(address)
+                runOnUiThread {
+                    forgotPassword.isEnabled = true
+                    message.text = "If an account exists for that email, a password reset link has been sent. Check your Inbox and Spam folder."
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    forgotPassword.isEnabled = true
+                    message.text = error.message ?: "Could not send the password reset email. Please try again."
                 }
             }
         }
