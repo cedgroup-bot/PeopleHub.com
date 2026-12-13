@@ -207,6 +207,11 @@ object GitHubReleaseUpdater {
                 when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
                     DownloadManager.STATUS_SUCCESSFUL -> completeDownload(context, manager, id)
                     DownloadManager.STATUS_FAILED -> clearDownload(context)
+                    DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING -> {
+                        // Dynamic receivers are lost when Android kills the app process.
+                        // Re-register on the next launch so an in-flight download can finish installation.
+                        registerCompletionReceiver(context, manager, id)
+                    }
                 }
             }
         } catch (_: Exception) { clearDownload(context) }
