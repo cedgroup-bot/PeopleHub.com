@@ -103,6 +103,10 @@ class AuthActivity : Activity() {
         }
         content.addView(resendConfirmation)
         setContentView(scroll)
+        if (FirebaseAuthSession.hasUnverifiedSession()) {
+            message.text = "Your email is not verified yet. Open the verification link, then log in again."
+            resendConfirmation.visibility = View.VISIBLE
+        }
         // Keep signed-out users eligible for security and feature updates too.
         GitHubReleaseUpdater.check(this)
     }
