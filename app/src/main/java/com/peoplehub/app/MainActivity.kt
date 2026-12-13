@@ -50,6 +50,7 @@ class MainActivity : Activity() {
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
+        GitHubReleaseUpdater.check(this)
     }
 
     private fun header(): View = LinearLayout(this).apply {

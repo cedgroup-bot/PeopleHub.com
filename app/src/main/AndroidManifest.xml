@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
+        android:usesCleartextTraffic="false"
         android:allowBackup="false"
         android:label="PeopleHub"
         android:supportsRtl="true"
