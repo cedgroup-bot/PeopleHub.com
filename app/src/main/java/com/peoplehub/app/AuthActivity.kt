@@ -103,6 +103,8 @@ class AuthActivity : Activity() {
         }
         content.addView(resendConfirmation)
         setContentView(scroll)
+        // Keep signed-out users eligible for security and feature updates too.
+        GitHubReleaseUpdater.check(this)
     }
 
     private fun field(hintText: String) = EditText(this).apply {
