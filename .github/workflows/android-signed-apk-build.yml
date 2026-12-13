@@ -40,7 +40,7 @@ jobs:
           test -s "$RUNNER_TEMP/peoplehub-release.jks"
           echo "Keystore decoded; byte count: $(wc -c < "$RUNNER_TEMP/peoplehub-release.jks")"
 
-      - name: Validate keystore and private-key credentials
+      - name: Detect and validate keystore type and credentials
         env:
           RELEASE_STORE_FILE: ${{ runner.temp }}/peoplehub-release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -52,17 +52,25 @@ jobs:
           test -n "$RELEASE_KEY_ALIAS" || { echo "::error::Missing RELEASE_KEY_ALIAS"; exit 1; }
           test -n "$RELEASE_KEY_PASSWORD" || { echo "::error::Missing RELEASE_KEY_PASSWORD"; exit 1; }
 
-          keytool -list -keystore "$RELEASE_STORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" > "$RUNNER_TEMP/keystore-list.txt"
-          if ! grep -Fq "$RELEASE_KEY_ALIAS" "$RUNNER_TEMP/keystore-list.txt"; then
+          keytool -list -v -keystore "$RELEASE_STORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" > "$RUNNER_TEMP/keystore-details.txt"
+          STORE_TYPE="$(sed -n 's/^Keystore type: //p' "$RUNNER_TEMP/keystore-details.txt" | head -n 1 | tr '[:lower:]' '[:upper:]')"
+          test -n "$STORE_TYPE" || { echo "::error::Could not determine keystore type from keytool"; exit 1; }
+          case "$STORE_TYPE" in
+            JKS|PKCS12) ;;
+            *) echo "::error::Unsupported keystore type: $STORE_TYPE"; exit 1 ;;
+          esac
+
+          if ! grep -Fq "$RELEASE_KEY_ALIAS" "$RUNNER_TEMP/keystore-details.txt"; then
             echo "::error::RELEASE_KEY_ALIAS does not exist in this keystore"
             exit 1
           fi
 
-          # Requesting a certificate proves that keytool can decrypt/use the private key.
           keytool -certreq -alias "$RELEASE_KEY_ALIAS" -keystore "$RELEASE_STORE_FILE" \
             -storepass "$RELEASE_STORE_PASSWORD" -keypass "$RELEASE_KEY_PASSWORD" \
             -file "$RUNNER_TEMP/peoplehub-signing-preflight.csr" >/dev/null
-          echo "Keystore password, alias, and private-key password validated."
+
+          echo "RELEASE_STORE_TYPE=$STORE_TYPE" >> "$GITHUB_ENV"
+          echo "Validated keystore format: $STORE_TYPE; alias and private-key credentials validated."
 
       - name: Build signed release APK
         env:
@@ -70,6 +78,7 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_STORE_TYPE: ${{ env.RELEASE_STORE_TYPE }}
         run: gradle --no-daemon assembleRelease
 
       - name: Verify APK signature
