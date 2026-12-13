@@ -173,13 +173,17 @@ class AuthActivity : Activity() {
                 runOnUiThread {
                     submit.isEnabled = true
                     submit.text = if (isSignUp) "Create account" else "Log in"
-                    if (FirebaseAuthSession.hasSession(this)) {
+                    if (!isSignUp && result.has("user")) {
+                        // signIn() already refreshed the Firebase user and enforced email verification.
+                        // Do not perform a second network refresh before opening the app.
                         openApp()
                     } else if (isSignUp && result.has("user")) {
                         message.text = "Account created. Check your inbox and Spam folder for the confirmation email."
                         resendConfirmation.visibility = View.VISIBLE
+                    } else if (FirebaseAuthSession.hasSession(this)) {
+                        openApp()
                     } else {
-                        message.text = "Authentication completed. Please log in."
+                        message.text = "We could not confirm your login. Please try again."
                     }
                 }
             } catch (error: Exception) {
