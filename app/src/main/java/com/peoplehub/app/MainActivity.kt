@@ -124,7 +124,8 @@ class MainActivity : Activity() {
         when (selected) {
             "Feed" -> feed()
             "Friends" -> friends()
-            "Channel" -> channels()
+            "Video" -> channels()
+            "Channel" -> channelHub()
             "Profile" -> profile()
             "Menu" -> menu()
             else -> simpleScreen(selected)
@@ -280,7 +281,7 @@ class MainActivity : Activity() {
     }
 
     private fun channels() {
-        heading("Channels", "Discover videos and channels from your community.")
+        heading("Video", "Discover videos from your community.")
         val filters = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(12), dp(8), dp(12)); setBackgroundColor(Color.WHITE) }
         listOf("For you", "Following", "Live", "Saved").forEach { value ->
             filters.addView(label(value, 13, if (channelFilter == value) Color.WHITE else ink, true).apply {
@@ -298,6 +299,48 @@ class MainActivity : Activity() {
             card.addView(label("Video preview · Tap to view", 13, muted))
             section(card, Color.WHITE, 8)
         }
+    }
+
+    private fun channelHub() {
+        heading("Channels", "Follow public broadcasts and updates from creators and communities.")
+        val intro = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setBackgroundColor(Color.WHITE)
+        }
+        intro.addView(label("Broadcast channels", 19, ink, true))
+        intro.addView(label("Channels are for one-to-many updates. Only channel owners and admins publish posts; subscribers follow along.", 14, muted).apply {
+            setPadding(0, dp(7), 0, dp(14))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(smallButton("Create channel").apply {
+            setTextColor(Color.WHITE)
+            background = rounded(teal, 8)
+            setOnClickListener { open("Create channel") }
+        }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        actions.addView(smallButton("Discover").apply {
+            setOnClickListener { open("Discover channels") }
+        }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(8) })
+        intro.addView(actions)
+        section(intro, Color.WHITE, 8)
+        val empty = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(34), dp(28), dp(34))
+            setBackgroundColor(Color.WHITE)
+        }
+        empty.addView(label("◉", 38, teal, true).apply { gravity = Gravity.CENTER })
+        empty.addView(label("Your channels will appear here", 17, ink, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(5))
+        })
+        empty.addView(label("Subscribe to a channel or create your own to receive announcements, photos, videos and updates.", 14, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(12))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        section(empty, Color.WHITE, 8)
     }
 
     private fun profile() {
@@ -321,7 +364,7 @@ class MainActivity : Activity() {
         heading("Menu", "Your shortcuts, communities and account settings.")
         menuGroup("App updates", listOf("Check for updates"))
         menuGroup("Messages", listOf("Messages"))
-        menuGroup("Your shortcuts", listOf("Pages", "Groups", "Notifications"))
+        menuGroup("Your shortcuts", listOf("Pages", "Channels", "Notifications"))
         menuGroup("Settings and account", listOf("Security and privacy", "Settings", "Log out"))
     }
 
@@ -406,7 +449,7 @@ class MainActivity : Activity() {
                     path.moveTo(14f, 14f); path.cubicTo(18f, 13.5f, 21f, 16f, 21f, 20f)
                     canvas.drawPath(path, paint)
                 }
-                "Channel" -> {
+                "Video" -> {
                     canvas.drawRoundRect(2.5f, 4.5f, 21.5f, 19.5f, 3f, 3f, paint)
                     path.moveTo(10f, 8.5f); path.lineTo(16f, 12f); path.lineTo(10f, 15.5f); path.close()
                     canvas.drawPath(path, paint)
@@ -424,7 +467,7 @@ class MainActivity : Activity() {
 
     private fun buildNav() {
         nav.removeAllViews()
-        listOf("Feed", "Friends", "Channel", "Profile").forEach { tab ->
+        listOf("Feed", "Friends", "Video", "Profile").forEach { tab ->
             val active = selected == tab
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
