@@ -49,10 +49,7 @@ class MainActivity : Activity() {
         nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(5), dp(4), dp(5), dp(4)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
-        render()
-    }
-
-    private fun header(): View = LinearLayout(this).apply {
+        render()\n        GitHubReleaseUpdater.check(this)\n    }\n\n    private fun header(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         orientation = LinearLayout.HORIZONTAL
         setPadding(dp(16), 0, dp(8), 0)
