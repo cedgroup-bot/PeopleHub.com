@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag (for example v1.0.1)"
+        description: "Existing release tag (for example v1.0.2)"
         required: true
         type: string
+      mandatory:
+        description: "Require users to install this update"
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -18,7 +23,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout release tag
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
@@ -34,42 +39,97 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Decode release keystore
+      - name: Decode and validate release keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          test -n "$RELEASE_KEYSTORE_BASE64" || { echo "Missing RELEASE_KEYSTORE_BASE64 secret"; exit 1; }
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/peoplehub-release.jks"
+          set -euo pipefail
+          test -n "$RELEASE_KEYSTORE_BASE64" || { echo "::error::Missing RELEASE_KEYSTORE_BASE64"; exit 1; }
+          test -n "$RELEASE_STORE_PASSWORD" || { echo "::error::Missing RELEASE_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$RELEASE_KEY_ALIAS" || { echo "::error::Missing RELEASE_KEY_ALIAS"; exit 1; }
+          test -n "$RELEASE_KEY_PASSWORD" || { echo "::error::Missing RELEASE_KEY_PASSWORD"; exit 1; }
+
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/peoplehub-release.jks"
           test -s "$RUNNER_TEMP/peoplehub-release.jks"
+
+          keytool -list -v -keystore "$RUNNER_TEMP/peoplehub-release.jks" \
+            -storepass "$RELEASE_STORE_PASSWORD" > "$RUNNER_TEMP/keystore-details.txt"
+          STORE_TYPE="$(sed -n 's/^Keystore type: //p' "$RUNNER_TEMP/keystore-details.txt" | head -n 1 | tr '[:lower:]' '[:upper:]')"
+          test -n "$STORE_TYPE" || { echo "::error::Unable to detect keystore type"; exit 1; }
+
+          case "$STORE_TYPE" in
+            PKCS12) EFFECTIVE_KEY_PASSWORD="$RELEASE_STORE_PASSWORD" ;;
+            JKS) EFFECTIVE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD" ;;
+            *) echo "::error::Unsupported keystore type: $STORE_TYPE"; exit 1 ;;
+          esac
+
+          keytool -list -keystore "$RUNNER_TEMP/peoplehub-release.jks" \
+            -storepass "$RELEASE_STORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS" >/dev/null
+          keytool -certreq -alias "$RELEASE_KEY_ALIAS" \
+            -keystore "$RUNNER_TEMP/peoplehub-release.jks" \
+            -storepass "$RELEASE_STORE_PASSWORD" -keypass "$EFFECTIVE_KEY_PASSWORD" \
+            -file "$RUNNER_TEMP/peoplehub-signing-preflight.csr" >/dev/null
+
+          echo "RELEASE_STORE_TYPE=$STORE_TYPE" >> "$GITHUB_ENV"
+          echo "RELEASE_KEY_PASSWORD=$EFFECTIVE_KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "Keystore, alias, and private-key access validated ($STORE_TYPE)."
+
+      - name: Validate release version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode = \\([0-9][0-9]*\\)$/\\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName = "\\([^"]*\\)"$/\\1/p' app/build.gradle.kts | head -n 1)"
+          test -n "$VERSION_CODE" && test -n "$VERSION_NAME"
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          test "$TAG" = "v$VERSION_NAME" || { echo "::error::Tag $TAG must match app version v$VERSION_NAME"; exit 1; }
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Build signed release APK
         env:
           RELEASE_STORE_FILE: ${{ runner.temp }}/peoplehub-release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          test -n "$RELEASE_STORE_PASSWORD"
-          test -n "$RELEASE_KEY_ALIAS"
-          test -n "$RELEASE_KEY_PASSWORD"
-          gradle --no-daemon assembleRelease
+          RELEASE_STORE_TYPE: ${{ env.RELEASE_STORE_TYPE }}
+        run: gradle --no-daemon clean assembleRelease
 
       - name: Verify APK signature
         run: |
+          set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose "$APK"
 
-      - name: Publish GitHub Release asset
+      - name: Publish APK and updater metadata
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          MANDATORY_INPUT: ${{ github.event.inputs.mandatory || 'false' }}
         run: |
+          set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
+          if [ "$MANDATORY_INPUT" = "true" ]; then MANDATORY=true; else MANDATORY=false; fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          PeopleHub $VERSION_NAME
+
+          This release includes the latest PeopleHub improvements and fixes.
+
+          versionCode: $VERSION_CODE
+          mandatory: $MANDATORY
+          EOF
+
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
             gh release upload "$TAG" "$APK#PeopleHub.apk" --clobber
           else
-            gh release create "$TAG" "$APK#PeopleHub.apk" --title "$TAG" --generate-notes
+            gh release create "$TAG" "$APK#PeopleHub.apk" --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
