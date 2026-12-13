@@ -1,0 +1,72 @@
+name: Sync Firebase Auth Claims
+
+on:
+  workflow_dispatch:
+    inputs:
+      firebase_uid:
+        description: "Firebase Authentication UID to synchronize"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sync-claims:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Firebase Admin SDK
+        run: npm install --no-save firebase-admin
+
+      - name: Add Supabase-compatible authenticated role claim
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PEOPLEHUB_BDC03 }}
+          FIREBASE_UID: ${{ inputs.firebase_uid }}
+        run: |
+          node <<'NODE'
+          const admin = require('firebase-admin');
+
+          const uid = (process.env.FIREBASE_UID || '').trim();
+          if (!uid || uid.length > 128 || /[\s]/.test(uid)) {
+            throw new Error('A valid Firebase UID is required.');
+          }
+
+          let serviceAccount;
+          try {
+            serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '');
+          } catch {
+            throw new Error('FIREBASE_SERVICE_ACCOUNT_PEOPLEHUB_BDC03 is missing or is not valid JSON.');
+          }
+
+          if (!serviceAccount.project_id || !serviceAccount.client_email || !serviceAccount.private_key) {
+            throw new Error('Firebase service account JSON is missing required fields.');
+          }
+
+          admin.initializeApp({
+            credential: admin.credential.cert(serviceAccount),
+            projectId: serviceAccount.project_id
+          });
+
+          (async () => {
+            const user = await admin.auth().getUser(uid);
+            const claims = { ...(user.customClaims || {}), role: 'authenticated' };
+            await admin.auth().setCustomUserClaims(uid, claims);
+            const verified = await admin.auth().getUser(uid);
+            if (verified.customClaims?.role !== 'authenticated') {
+              throw new Error('Claim verification failed.');
+            }
+            console.log('Firebase role claim synchronized successfully for UID:', uid);
+            console.log('Existing custom claims were preserved.');
+            await admin.app().delete();
+          })().catch(async (error) => {
+            console.error(error.message || 'Claim synchronization failed.');
+            try { await admin.app().delete(); } catch {}
+            process.exitCode = 1;
+          });
+          NODE
