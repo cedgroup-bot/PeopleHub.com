@@ -30,6 +30,11 @@ class MainActivity : Activity() {
     private var channelFilter = "For you"
     private var profileTab = "Posts"
 
+    override fun onResume() {
+        super.onResume()
+        GitHubReleaseUpdater.onHostResume(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!FirebaseAuthSession.hasSession(this)) {
