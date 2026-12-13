@@ -26,6 +26,7 @@ class AuthActivity : Activity() {
     private lateinit var submit: Button
     private lateinit var switchMode: TextView
     private lateinit var message: TextView
+    private lateinit var resendConfirmation: TextView
     private var isSignUp = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,6 +92,16 @@ class AuthActivity : Activity() {
             gravity = Gravity.CENTER
         }
         content.addView(message, LinearLayout.LayoutParams(-1, -2))
+        resendConfirmation = TextView(this).apply {
+            text = "Resend confirmation email"
+            textSize = 14f
+            setTextColor(blue)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(8))
+            visibility = View.GONE
+            setOnClickListener { resendConfirmationEmail() }
+        }
+        content.addView(resendConfirmation)
         setContentView(scroll)
     }
 
@@ -111,6 +122,7 @@ class AuthActivity : Activity() {
         submit.text = if (isSignUp) "Create account" else "Log in"
         switchMode.text = if (isSignUp) "Already have an account? Log in" else "Create a new account"
         message.text = ""
+        resendConfirmation.visibility = View.GONE
     }
 
     private fun authenticate() {
@@ -133,6 +145,7 @@ class AuthActivity : Activity() {
         submit.isEnabled = false
         submit.text = "Please wait…"
         message.text = ""
+        resendConfirmation.visibility = View.GONE
         worker.execute {
             try {
                 val result = if (isSignUp) {
@@ -146,7 +159,8 @@ class AuthActivity : Activity() {
                     if (SupabaseAuth.hasSession(this)) {
                         openApp()
                     } else if (isSignUp && result.has("user")) {
-                        message.text = "Account created. Check your email to confirm it, then log in."
+                        message.text = "Account created. Check your inbox and Spam folder for the confirmation email."
+                        resendConfirmation.visibility = View.VISIBLE
                     } else {
                         message.text = "Authentication completed. Please log in."
                     }
@@ -156,6 +170,30 @@ class AuthActivity : Activity() {
                     submit.isEnabled = true
                     submit.text = if (isSignUp) "Create account" else "Log in"
                     message.text = error.message ?: "Unable to connect. Please try again."
+                }
+            }
+        }
+    }
+
+    private fun resendConfirmationEmail() {
+        val address = email.text.toString().trim()
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches()) {
+            message.text = "Enter a valid email address first."
+            return
+        }
+        resendConfirmation.isEnabled = false
+        message.text = "Requesting another confirmation email…"
+        worker.execute {
+            try {
+                SupabaseAuth.resendSignupConfirmation(address)
+                runOnUiThread {
+                    resendConfirmation.isEnabled = true
+                    message.text = "Confirmation email request sent. Check Inbox and Spam. If no email arrives, check Supabase SMTP settings."
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    resendConfirmation.isEnabled = true
+                    message.text = error.message ?: "Could not resend confirmation email."
                 }
             }
         }
