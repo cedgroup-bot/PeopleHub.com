@@ -69,6 +69,48 @@ object FirebaseAuthSession {
         return JSONObject().put("verificationEmailSent", true)
     }
 
+    /**
+     * Returns the Firebase ID token accepted by Supabase Third-Party Auth.
+     *
+     * Supabase requires the Firebase token to contain role=authenticated.
+     * This deliberately fails closed when the Firebase Admin claim rollout
+     * has not been completed; callers must not silently fall back to anon access.
+     */
+    fun getSupabaseAccessToken(forceRefresh: Boolean = false): String {
+        val user = auth.currentUser
+            ?: throw IllegalStateException("You must be logged in to connect to PeopleHub services.")
+
+        val tokenResult = Tasks.await(user.getIdToken(forceRefresh))
+        val token = tokenResult.token
+            ?: throw IllegalStateException("Firebase did not provide an access token.")
+
+        val parts = token.split(".")
+        if (parts.size != 3) {
+            throw IllegalStateException("Firebase returned an invalid access token.")
+        }
+
+        val payload = try {
+            val decoded = android.util.Base64.decode(
+                parts[1],
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+            )
+            JSONObject(String(decoded, Charsets.UTF_8))
+        } catch (_: Exception) {
+            throw IllegalStateException("Firebase returned an unreadable access token.")
+        }
+
+        val audience = payload.optString("aud")
+        if (audience != "peoplehub-bdc03") {
+            throw IllegalStateException("This account token is not issued by the PeopleHub Firebase project.")
+        }
+        if (payload.optString("role") != "authenticated") {
+            throw IllegalStateException(
+                "Your account is not yet enabled for PeopleHub data services. Please try again after account access has been updated."
+            )
+        }
+        return token
+    }
+
     fun signOut(context: Context) {
         auth.signOut()
     }
