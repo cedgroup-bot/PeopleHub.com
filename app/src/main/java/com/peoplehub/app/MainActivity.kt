@@ -313,20 +313,78 @@ class MainActivity : Activity() {
     }
 
     private fun menu() {
-        heading("Menu", "Your shortcuts, communities and account settings.")
-        menuGroup("App updates", listOf("Check for updates"))
-        menuGroup("Messages", listOf("Messages"))
-        menuGroup("Your shortcuts", listOf("Pages", "Groups", "Notifications"))
-        menuGroup("Settings and account", listOf("Security and privacy", "Settings", "Log out"))
+        heading("Menu", "Shortcuts and account controls")
+        val account = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setBackgroundColor(Color.WHITE)
+            isClickable = true
+            isFocusable = true
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener { open("Profile") }
+        }
+        account.addView(circle(54), LinearLayout.LayoutParams(dp(54), dp(54)))
+        val accountText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        accountText.addView(label("Your profile", 17, ink, true))
+        accountText.addView(label("View profile and posts", 13, muted).apply { setPadding(0, dp(4), 0, 0) })
+        account.addView(accountText, LinearLayout.LayoutParams(0, -2, 1f))
+        account.addView(label("›", 25, muted))
+        section(account, Color.WHITE, 8)
+        menuGroup("Stay connected", listOf("Messages", "Notifications"))
+        menuGroup("Explore", listOf("Pages", "Groups"))
+        menuGroup("App and account", listOf("Check for updates", "Security and privacy", "Settings", "Log out"))
     }
 
     private fun menuGroup(title: String, items: List<String>) {
-        val group = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(8)); setBackgroundColor(Color.WHITE) }
-        group.addView(label(title, 18, ink, true).apply { setPadding(0, dp(4), 0, dp(10)) })
-        items.forEach { item ->
-            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(15), 0, dp(15)) }
-            row.addView(label(item, 16, ink), LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(label("›", 25, muted))
+        val group = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(13), dp(16), dp(5))
+            setBackgroundColor(Color.WHITE)
+        }
+        group.addView(label(title, 16, muted, true).apply {
+            letterSpacing = 0.015f
+            setPadding(0, dp(3), 0, dp(8))
+        })
+        items.forEachIndexed { index, item ->
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, dp(10))
+                minimumHeight = dp(58)
+                isClickable = true
+                isFocusable = true
+                background = selectableItemBackgroundBorderless()
+            }
+            val tileColor = when (item) {
+                "Check for updates" -> softBlue
+                "Messages" -> Color.rgb(232, 244, 255)
+                "Notifications" -> Color.rgb(255, 242, 225)
+                "Pages" -> Color.rgb(235, 245, 235)
+                "Groups" -> Color.rgb(242, 235, 255)
+                "Security and privacy" -> Color.rgb(255, 237, 237)
+                "Log out" -> Color.rgb(255, 237, 237)
+                else -> pale
+            }
+            val symbol = when (item) {
+                "Check for updates" -> "↻"
+                "Messages" -> "✉"
+                "Notifications" -> "♧"
+                "Pages" -> "▣"
+                "Groups" -> "♙"
+                "Security and privacy" -> "◇"
+                "Settings" -> "⚙"
+                "Log out" -> "↪"
+                else -> "•"
+            }
+            row.addView(label(symbol, 22, if (item == "Log out") Color.rgb(190, 45, 45) else teal, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(tileColor, 12)
+                setPadding(dp(9), dp(7), dp(9), dp(7))
+            }, LinearLayout.LayoutParams(dp(42), dp(42)))
+            row.addView(label(item, 15, if (item == "Log out") Color.rgb(190, 45, 45) else ink, item == "Log out").apply {
+                setPadding(dp(12), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(label("›", 24, muted))
             row.setOnClickListener {
                 if (item == "Log out") {
                     Thread {
@@ -343,7 +401,10 @@ class MainActivity : Activity() {
                 }
             }
             group.addView(row)
-            group.addView(View(this).apply { setBackgroundColor(Color.rgb(225, 230, 229)) }, LinearLayout.LayoutParams(-1, dp(1)))
+            if (index < items.lastIndex) {
+                group.addView(View(this).apply { setBackgroundColor(divider) },
+                    LinearLayout.LayoutParams(-1, dp(1)).apply { leftMargin = dp(54) })
+            }
         }
         section(group, Color.WHITE, 8)
     }
