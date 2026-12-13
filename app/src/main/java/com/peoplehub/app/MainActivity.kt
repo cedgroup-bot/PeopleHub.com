@@ -278,12 +278,32 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
         }
-        listOf("Like", "Comment", "Share").forEach { text ->
-            actions.addView(label(text, 14, muted, true).apply {
+        var liked = false
+        listOf("Like", "Comment", "Share").forEach { actionName ->
+            val actionView = label(actionName, 14, muted, true).apply {
                 gravity = Gravity.CENTER
                 background = selectableItemBackgroundBorderless()
-                setOnClickListener { open(if (text == "Comment") "Comments" else text) }
-            }, LinearLayout.LayoutParams(0, dp(42), 1f))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    when (actionName) {
+                        "Like" -> {
+                            liked = !liked
+                            text = if (liked) "Liked" else "Like"
+                            setTextColor(if (liked) teal else muted)
+                        }
+                        "Comment" -> open("Comments")
+                        "Share" -> {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "Sharing a moment with the PeopleHub community.")
+                            }
+                            startActivity(Intent.createChooser(shareIntent, "Share PeopleHub post"))
+                        }
+                    }
+                }
+            }
+            actions.addView(actionView, LinearLayout.LayoutParams(0, dp(42), 1f))
         }
         card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
         card.addView(actions)
