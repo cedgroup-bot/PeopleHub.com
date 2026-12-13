@@ -170,12 +170,26 @@ class AuthActivity : Activity() {
                 } else {
                     FirebaseAuthSession.signIn(this, address, secret)
                 }
+                // Profile provisioning is attempted after verified Firebase login.
+                // If Supabase rejects the Firebase JWT due to missing role claim/RLS,
+                // keep the user signed in and report the profile issue rather than trapping login.
+                val profileError = if (!isSignUp && result.has("user")) {
+                    try {
+                        ProfileRepository.ensureCurrentProfile()
+                        null
+                    } catch (profileException: Exception) {
+                        profileException.message ?: "Profile setup could not be completed."
+                    }
+                } else null
                 runOnUiThread {
                     submit.isEnabled = true
                     submit.text = if (isSignUp) "Create account" else "Log in"
                     if (!isSignUp && result.has("user")) {
                         // signIn() already refreshed the Firebase user and enforced email verification.
                         // Do not perform a second network refresh before opening the app.
+                        if (profileError != null) {
+                            message.text = "Logged in, but profile setup is pending: $profileError"
+                        }
                         openApp()
                     } else if (isSignUp && result.has("user")) {
                         message.text = "Account created. Check your inbox and Spam folder for the confirmation email."
