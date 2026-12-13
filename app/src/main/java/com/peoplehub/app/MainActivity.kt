@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
         scroll.addView(page)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(5), dp(4), dp(5), dp(4)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
+        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(5), dp(8), dp(5)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
@@ -426,22 +426,20 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
-                background = selectableItemBackgroundBorderless()
-                contentDescription = tab
+                background = if (active) rounded(softBlue, 14) else selectableItemBackgroundBorderless()
+                contentDescription = "$tab tab"
                 setOnClickListener { open(tab) }
-                setPadding(0, dp(3), 0, dp(2))
+                setPadding(dp(3), dp(5), dp(3), dp(5))
             }
-            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(25), dp(25)).apply {
                 gravity = Gravity.CENTER
             })
             item.addView(label(tab, 12, if (active) teal else muted, active).apply {
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 letterSpacing = 0f
-            }, LinearLayout.LayoutParams(-1, dp(18)))
-            if (active) item.addView(View(this).apply {
-                setBackgroundColor(teal)
-            }, LinearLayout.LayoutParams(dp(30), dp(3)).apply { topMargin = dp(2) })
+                setPadding(0, dp(3), 0, 0)
+            }, LinearLayout.LayoutParams(-1, dp(20)))
             nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
                 setMargins(dp(2), 0, dp(2), 0)
             })
