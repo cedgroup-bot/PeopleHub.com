@@ -176,6 +176,9 @@ class AuthActivity : Activity() {
                     submit.isEnabled = true
                     submit.text = if (isSignUp) "Create account" else "Log in"
                     message.text = error.message ?: "Unable to connect. Please try again."
+                    if (FirebaseAuthSession.hasUnverifiedSession()) {
+                        resendConfirmation.visibility = View.VISIBLE
+                    }
                 }
             }
         }
@@ -194,7 +197,7 @@ class AuthActivity : Activity() {
                 FirebaseAuthSession.resendSignupConfirmation(address)
                 runOnUiThread {
                     resendConfirmation.isEnabled = true
-                    message.text = "Confirmation email request sent. Check Inbox and Spam. If no email arrives, check Supabase SMTP settings."
+                    message.text = "Verification email requested. Check Inbox and Spam. If it does not arrive, check Firebase Authentication email templates and sending limits."
                 }
             } catch (error: Exception) {
                 runOnUiThread {
