@@ -92,8 +92,8 @@ object GitHubReleaseUpdater {
         val message = buildString {
             append("A new PeopleHub version is available: ").append(title)
             if (notes.isNotBlank()) append("\n\n").append(notes)
-            append("\n\nYour account and posts remain محفوظ on your account.")
-        }.replace("محفوظ", "safe")
+            append("\n\nYour account and posts stay safe and are not removed by this update.")
+        }
         val builder = AlertDialog.Builder(activity)
             .setTitle(if (mandatory) "Required PeopleHub update" else "Update PeopleHub")
             .setMessage(message)
