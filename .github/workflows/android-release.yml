@@ -131,6 +131,8 @@ jobs:
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
+          PUBLISH_APK="$RUNNER_TEMP/PeopleHub.apk"
+          cp "$APK" "$PUBLISH_APK"
           if [ "$MANDATORY_INPUT" = "true" ]; then MANDATORY=true; else MANDATORY=false; fi
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           PeopleHub $VERSION_NAME
@@ -158,8 +160,8 @@ jobs:
           # Distinguish a missing release (404) from authentication/permission failures.
           if gh api "repos/$TARGET_REPO/releases/tags/$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --repo "$TARGET_REPO" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
-            gh release upload "$TAG" "$APK#PeopleHub.apk" --repo "$TARGET_REPO" --clobber
+            gh release upload "$TAG" "$PUBLISH_APK#PeopleHub.apk" --repo "$TARGET_REPO" --clobber
           else
-            gh release create "$TAG" "$APK#PeopleHub.apk" --repo "$TARGET_REPO" --title "$TAG" \
+            gh release create "$TAG" "$PUBLISH_APK#PeopleHub.apk" --repo "$TARGET_REPO" --title "$TAG" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
