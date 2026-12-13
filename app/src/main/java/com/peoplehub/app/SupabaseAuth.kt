@@ -53,6 +53,15 @@ object FirebaseAuthSession {
         return JSONObject().put("user", JSONObject().put("uid", user.uid).put("email", user.email))
     }
 
+    fun sendPasswordResetEmail(email: String): JSONObject {
+        val address = email.trim()
+        if (address.isBlank()) {
+            throw IllegalArgumentException("Enter your registered email address.")
+        }
+        Tasks.await(auth.sendPasswordResetEmail(address))
+        return JSONObject().put("passwordResetEmailRequested", true)
+    }
+
     fun resendSignupConfirmation(email: String): JSONObject {
         val user = auth.currentUser
             ?: throw IllegalStateException("Log in to the account first before requesting a verification email.")
