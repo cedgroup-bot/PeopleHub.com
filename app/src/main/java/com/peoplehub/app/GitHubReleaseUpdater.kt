@@ -62,7 +62,7 @@ object GitHubReleaseUpdater {
                 var apkUrl: String? = null
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
-                    if (asset.optString("name") == APK_ASSET &&
+                    if (asset.optString("name") in setOf(APK_ASSET, "app-release.apk") &&
                         asset.optLong("size", 0L) > 0L &&
                         asset.optString("content_type").contains("android.package-archive")) {
                         apkUrl = asset.optString("browser_download_url")
