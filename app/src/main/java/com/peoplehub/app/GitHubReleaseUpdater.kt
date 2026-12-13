@@ -30,7 +30,7 @@ object GitHubReleaseUpdater {
     private const val KEY_DOWNLOAD_ID = "active_download_id"
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    fun check(context: Context) {
+    fun check(context: Context, force: Boolean = false) {
         recoverDownload(context)
         Thread {
             var connection: HttpURLConnection? = null
@@ -55,7 +55,7 @@ object GitHubReleaseUpdater {
                 val installed = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
                 if (versionCode.toLong() <= installed) return@Thread
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                if (!mandatory && prefs.getInt(KEY_DISMISSED, -1) == versionCode) return@Thread
+                if (!force && !mandatory && prefs.getInt(KEY_DISMISSED, -1) == versionCode) return@Thread
                 if (prefs.getLong(KEY_DOWNLOAD_ID, -1L) != -1L) return@Thread
 
                 val assets = json.optJSONArray("assets") ?: return@Thread
