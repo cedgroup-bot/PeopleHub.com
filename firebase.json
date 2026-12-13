@@ -1,12 +1,39 @@
 {
   "hosting": {
     "public": "web",
-    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
-    "headers": [{"source":"**","headers":[
-      {"key":"X-Content-Type-Options","value":"nosniff"},
-      {"key":"Referrer-Policy","value":"no-referrer"},
-      {"key":"X-Frame-Options","value":"DENY"}
-    ]}],
-    "rewrites": [{"source":"/auth/action","destination":"/auth-action.html"}]
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "no-referrer"
+          },
+          {
+            "key": "X-Frame-Options",
+            "value": "DENY"
+          }
+        ]
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "/auth/action",
+        "destination": "/auth-action.html"
+      }
+    ]
+  },
+  "functions": {
+    "source": "functions",
+    "codebase": "default"
   }
 }

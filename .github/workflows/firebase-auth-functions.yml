@@ -1,0 +1,51 @@
+name: Deploy PeopleHub Firebase Auth Trigger
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "functions/**"
+      - "firebase.json"
+      - ".firebaserc"
+      - ".github/workflows/firebase-auth-functions.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-auth-trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate function source
+        run: |
+          set -euo pipefail
+          node --check functions/index.js
+          node -e "const p=require('./functions/package.json'); if(p.engines.node!=='22') process.exit(1)"
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools
+
+      - name: Configure Firebase service account
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PEOPLEHUB_BDC03 }}
+        run: |
+          set -euo pipefail
+          test -n "$FIREBASE_SERVICE_ACCOUNT" || {
+            echo "::error::Missing FIREBASE_SERVICE_ACCOUNT_PEOPLEHUB_BDC03 GitHub Actions secret."
+            exit 1
+          }
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
+
+      - name: Deploy automatic Firebase Auth claim trigger
+        run: firebase deploy --only functions:syncSupabaseAuthenticatedRole --project peoplehub-bdc03 --non-interactive
