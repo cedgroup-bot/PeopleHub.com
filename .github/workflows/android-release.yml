@@ -110,6 +110,16 @@ jobs:
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose "$APK"
 
+      # Preserve the verified signed APK even if publishing to the separate
+      # release repository fails because of its independent token permissions.
+      - name: Upload signed APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PeopleHub-signed-${{ github.event.inputs.tag || github.ref_name }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Publish APK and updater metadata
         env:
           GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
