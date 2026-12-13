@@ -1,0 +1,44 @@
+name: Backfill PeopleHub Firebase Auth Claims
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type BACKFILL_ALL_USERS to update every existing Firebase user"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    if: ${{ inputs.confirmation == 'BACKFILL_ALL_USERS' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Firebase Admin SDK
+        run: npm install --prefix functions --no-save firebase-admin@13.5.0
+
+      - name: Configure Firebase service account
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PEOPLEHUB_BDC03 }}
+        run: |
+          set -euo pipefail
+          test -n "$FIREBASE_SERVICE_ACCOUNT" || {
+            echo "::error::Missing FIREBASE_SERVICE_ACCOUNT_PEOPLEHUB_BDC03 GitHub Actions secret."
+            exit 1
+          }
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
+
+      - name: Assign Supabase authenticated role to existing users
+        run: node functions/backfill-supabase-claims.js
