@@ -55,6 +55,15 @@ class MainActivity : Activity() {
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
+        // Sync the authenticated Firebase identity into Supabase without
+        // blocking app launch or logging the user out on a transient failure.
+        Thread {
+            try {
+                SupabaseProfileSync.syncCurrentUser()
+            } catch (error: Exception) {
+                android.util.Log.w("PeopleHubProfileSync", "Profile sync is pending and can be retried.", error)
+            }
+        }.start()
         GitHubReleaseUpdater.check(this)
     }
 
