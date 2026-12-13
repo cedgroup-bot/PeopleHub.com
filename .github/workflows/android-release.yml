@@ -26,7 +26,11 @@ jobs:
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          # Use the supplied tag for manual runs and the pushed tag for tag events.
+          ref: ${{ inputs.tag || github.ref_name }}
+          token: ${{ github.token }}
+          fetch-depth: 0
+          persist-credentials: true
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
