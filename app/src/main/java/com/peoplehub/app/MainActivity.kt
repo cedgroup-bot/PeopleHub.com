@@ -314,6 +314,7 @@ class MainActivity : Activity() {
 
     private fun menu() {
         heading("Menu", "Your shortcuts, communities and account settings.")
+        menuGroup("App updates", listOf("Check for updates"))
         menuGroup("Messages", listOf("Messages"))
         menuGroup("Your shortcuts", listOf("Pages", "Groups", "Notifications"))
         menuGroup("Settings and account", listOf("Security and privacy", "Settings", "Log out"))
@@ -335,6 +336,8 @@ class MainActivity : Activity() {
                             finish()
                         }
                     }.start()
+                } else if (item == "Check for updates") {
+                    GitHubReleaseUpdater.check(this, force = true)
                 } else {
                     open(if (item == "Messages") "Messenger" else item)
                 }
