@@ -258,7 +258,29 @@ object GitHubReleaseUpdater {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         } catch (_: Exception) {
-            showError(context, "Android could not open the package installer.")
+            // Keep the downloaded APK available and let the user retry from inside PeopleHub.
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_PENDING_INSTALL_URI, uri.toString()).apply()
+            val activity = context as? Activity
+            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                AlertDialog.Builder(activity)
+                    .setTitle("Update not started")
+                    .setMessage("Android could not open the installer. Your downloaded update is still saved.")
+                    .setPositiveButton("Try again") { _, _ ->
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                            activity.packageManager.canRequestPackageInstalls()) {
+                            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                                .remove(KEY_PENDING_INSTALL_URI).apply()
+                            install(activity, uri)
+                        } else {
+                            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                                data = Uri.parse("package:" + activity.packageName)
+                            })
+                        }
+                    }
+                    .setNegativeButton("Later", null)
+                    .show()
+            }
         }
     }
 
