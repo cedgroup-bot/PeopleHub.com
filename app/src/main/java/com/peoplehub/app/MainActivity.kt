@@ -32,7 +32,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!SupabaseAuth.hasSession(this)) {
+        if (!FirebaseAuthSession.hasSession(this)) {
             startActivity(Intent(this, AuthActivity::class.java))
             finish()
             return
@@ -328,7 +328,7 @@ class MainActivity : Activity() {
             row.setOnClickListener {
                 if (item == "Log out") {
                     Thread {
-                        SupabaseAuth.signOut(this)
+                        FirebaseAuthSession.signOut(this)
                         runOnUiThread {
                             startActivity(Intent(this, AuthActivity::class.java))
                             finish()
