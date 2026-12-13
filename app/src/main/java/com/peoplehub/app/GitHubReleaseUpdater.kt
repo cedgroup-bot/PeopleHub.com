@@ -1,5 +1,6 @@
 package com.peoplehub.app
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
@@ -9,108 +10,182 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** GitHub Releases APK updater. Release body must contain versionCode: N and mandatory: true|false. */
+/** GitHub Releases updater. Release notes must include versionCode: N and mandatory: true|false. */
 object GitHubReleaseUpdater {
     private const val RELEASE_API = "https://api.github.com/repos/cedgroup-bot/PeopleHub.com/releases/latest"
     private const val APK_ASSET = "PeopleHub.apk"
     private const val PREFS = "peoplehub_update_prefs"
     private const val KEY_DISMISSED = "dismissed_version"
+    private const val KEY_DOWNLOAD_ID = "active_download_id"
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun check(context: Context) {
+        recoverDownload(context)
         Thread {
+            var connection: HttpURLConnection? = null
             try {
-                val connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000
+                    readTimeout = 10000
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "PeopleHub-Android-Updater")
+                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                connection.disconnect()
-                val release = JSONObject(response)
-                if (release.optBoolean("draft") || release.optBoolean("prerelease")) return@Thread
-                val body = release.optString("body", "")
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@Thread
+                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                if (json.optBoolean("draft") || json.optBoolean("prerelease")) return@Thread
+                val body = json.optString("body", "")
                 val versionCode = Regex("(?im)^\\s*versionCode\\s*:\\s*(\\d+)\\s*$")
                     .find(body)?.groupValues?.get(1)?.toIntOrNull() ?: return@Thread
                 val mandatory = Regex("(?im)^\\s*mandatory\\s*:\\s*true\\s*$").containsMatchIn(body)
                 @Suppress("DEPRECATION")
-                val currentCode = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
-                if (versionCode <= currentCode) return@Thread
-                if (!mandatory && context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getInt(KEY_DISMISSED, -1) == versionCode) return@Thread
-                val assets = release.optJSONArray("assets") ?: return@Thread
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                val installed = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+                if (versionCode.toLong() <= installed) return@Thread
+                val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                if (!mandatory && prefs.getInt(KEY_DISMISSED, -1) == versionCode) return@Thread
+                if (prefs.getLong(KEY_DOWNLOAD_ID, -1L) != -1L) return@Thread
+
+                val assets = json.optJSONArray("assets") ?: return@Thread
                 var apkUrl: String? = null
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
-                    if (asset.optString("name") == APK_ASSET) {
+                    if (asset.optString("name") == APK_ASSET &&
+                        asset.optLong("size", 0L) > 0L &&
+                        asset.optString("content_type").contains("android.package-archive")) {
                         apkUrl = asset.optString("browser_download_url")
                         break
                     }
                 }
                 val url = apkUrl?.takeIf { it.startsWith("https://") } ?: return@Thread
-                val title = release.optString("name").ifBlank { release.optString("tag_name") }
-                val notes = body.substringBefore("versionCode:").trim()
-                (context as? android.app.Activity)?.runOnUiThread {
-                    showUpdate(context, versionCode, title, notes, mandatory, url)
+                val title = json.optString("name").ifBlank { json.optString("tag_name") }
+                val notes = body.lineSequence()
+                    .takeWhile { !it.trim().startsWith("versionCode:", ignoreCase = true) }
+                    .joinToString("\n").trim()
+                (context as? Activity)?.runOnUiThread {
+                    val activity = context as? Activity
+                    if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                        showUpdate(activity, versionCode, title, notes, mandatory, url)
+                    }
                 }
             } catch (_: Exception) {
-                // Network failures must never prevent the app from launching.
+                // Update checks fail softly and never block normal app startup.
+            } finally {
+                connection?.disconnect()
             }
         }.start()
     }
 
-    private fun showUpdate(context: Context, code: Int, title: String, notes: String, mandatory: Boolean, url: String) {
-        if ((context as? android.app.Activity)?.isFinishing == true) return
-        val message = "New PeopleHub version: $title" +
-            (if (notes.isNotBlank()) "\\n\\n$notes" else "") +
-            "\\n\\nDownload the update from the official PeopleHub GitHub Release."
-        val dialog = AlertDialog.Builder(context)
+    private fun showUpdate(activity: Activity, code: Int, title: String, notes: String, mandatory: Boolean, url: String) {
+        val message = buildString {
+            append("A new PeopleHub version is available: ").append(title)
+            if (notes.isNotBlank()) append("\n\n").append(notes)
+            append("\n\nYour account and posts remain محفوظ on your account.")
+        }.replace("محفوظ", "safe")
+        val builder = AlertDialog.Builder(activity)
             .setTitle(if (mandatory) "Required PeopleHub update" else "Update PeopleHub")
             .setMessage(message)
-            .setPositiveButton("Update now") { _, _ -> download(context, url) }
-        if (mandatory) {
-            dialog.setCancelable(false)
-        } else {
-            dialog.setNegativeButton("Remind me later", null)
-            dialog.setNeutralButton("Skip this version") { _, _ ->
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .setPositiveButton("Update now") { _, _ -> download(activity, url) }
+        if (mandatory) builder.setCancelable(false)
+        else {
+            builder.setNegativeButton("Remind me later", null)
+            builder.setNeutralButton("Skip this version") { _, _ ->
+                activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                     .putInt(KEY_DISMISSED, code).apply()
             }
         }
-        dialog.show()
+        builder.show()
     }
 
     private fun download(context: Context, apkUrl: String) {
-        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val request = DownloadManager.Request(Uri.parse(apkUrl))
-            .setTitle("PeopleHub update")
-            .setDescription("Downloading latest APK")
-            .setMimeType("application/vnd.android.package-archive")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, APK_ASSET)
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(false)
-        val id = manager.enqueue(request)
+        try {
+            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val request = DownloadManager.Request(Uri.parse(apkUrl))
+                .setTitle("PeopleHub update")
+                .setDescription("Downloading the latest PeopleHub APK")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, APK_ASSET)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(false)
+            val id = manager.enqueue(request)
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong(KEY_DOWNLOAD_ID, id).apply()
+            registerCompletionReceiver(context, manager, id)
+            showDownloadProgress(context, manager, id)
+        } catch (_: Exception) {
+            showError(context, "PeopleHub could not start the download. Please try again.")
+        }
+    }
+
+    private fun showDownloadProgress(context: Context, manager: DownloadManager, id: Long) {
+        val activity = context as? Activity ?: return
+        val layout = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 12, 48, 8)
+        }
+        val status = TextView(activity).apply { text = "Preparing download…" }
+        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            max = 100
+        }
+        layout.addView(status, ViewGroup.LayoutParams(-1, -2))
+        layout.addView(progress, LinearLayout.LayoutParams(-1, 24).apply { topMargin = 18 })
+        val dialog = AlertDialog.Builder(activity).setTitle("Downloading PeopleHub")
+            .setView(layout).setCancelable(false)
+            .setNegativeButton("Continue in background", null).create()
+        dialog.show()
+        val poll = object : Runnable {
+            override fun run() {
+                if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return
+                try {
+                    manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+                        if (!cursor.moveToFirst()) return
+                        when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                            DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING -> {
+                                val done = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                                val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                                if (total > 0L) {
+                                    progress.isIndeterminate = false
+                                    progress.progress = ((done * 100L) / total).toInt().coerceIn(0, 100)
+                                    status.text = "Downloaded " + progress.progress + "%"
+                                } else status.text = "Downloading…"
+                            }
+                            DownloadManager.STATUS_SUCCESSFUL -> { dialog.dismiss(); return }
+                            DownloadManager.STATUS_FAILED -> {
+                                dialog.dismiss()
+                                clearDownload(context)
+                                showError(context, "Download failed. Please try again.")
+                                return
+                            }
+                        }
+                    }
+                } catch (_: Exception) { dialog.dismiss(); return }
+                mainHandler.postDelayed(this, 500L)
+            }
+        }
+        dialog.setOnDismissListener { mainHandler.removeCallbacks(poll) }
+        mainHandler.post(poll)
+    }
+
+    private fun registerCompletionReceiver(context: Context, manager: DownloadManager, id: Long) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) != id) return
                 try { context.unregisterReceiver(this) } catch (_: Exception) {}
-                manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
-                    if (!cursor.moveToFirst() ||
-                        cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) != DownloadManager.STATUS_SUCCESSFUL) {
-                        showError(context, "Download failed. Please retry.")
-                        return
-                    }
-                }
-                val uri = manager.getUriForDownloadedFile(id)
-                if (uri == null) showError(context, "The downloaded APK could not be located.")
-                else install(context, uri)
+                completeDownload(context, manager, id)
             }
         }
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
@@ -119,18 +194,44 @@ object GitHubReleaseUpdater {
             @Suppress("DEPRECATION")
             context.registerReceiver(receiver, filter)
         }
-        AlertDialog.Builder(context).setTitle("Downloading update")
-            .setMessage("The download runs in Android's download manager. A notification appears when it finishes.")
-            .setPositiveButton("OK", null).show()
+    }
+
+    /** DownloadManager survives process death; reconcile its persisted ID on the next app launch. */
+    private fun recoverDownload(context: Context) {
+        val id = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_DOWNLOAD_ID, -1L)
+        if (id == -1L) return
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        try {
+            manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+                if (!cursor.moveToFirst()) { clearDownload(context); return }
+                when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                    DownloadManager.STATUS_SUCCESSFUL -> completeDownload(context, manager, id)
+                    DownloadManager.STATUS_FAILED -> clearDownload(context)
+                }
+            }
+        } catch (_: Exception) { clearDownload(context) }
+    }
+
+    private fun completeDownload(context: Context, manager: DownloadManager, id: Long) {
+        val uri = manager.getUriForDownloadedFile(id)
+        clearDownload(context)
+        if (uri == null) showError(context, "The downloaded APK could not be found. Please retry.")
+        else install(context, uri)
+    }
+
+    private fun clearDownload(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_DOWNLOAD_ID).apply()
     }
 
     private fun install(context: Context, uri: Uri) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             AlertDialog.Builder(context).setTitle("Allow APK installation")
-                .setMessage("Android needs permission to install PeopleHub updates from this app.")
+                .setMessage("Android needs permission for PeopleHub to install its downloaded update.")
                 .setPositiveButton("Open settings") { _, _ ->
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")))
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                        data = Uri.parse("package:" + context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
                 }.setNegativeButton("Cancel", null).show()
             return
         }
@@ -140,14 +241,17 @@ object GitHubReleaseUpdater {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         } catch (_: Exception) {
-            showError(context, "Android could not launch the package installer.")
+            showError(context, "Android could not open the package installer.")
         }
     }
 
-    private fun showError(context: Context, text: String) {
-        (context as? android.app.Activity)?.runOnUiThread {
-            AlertDialog.Builder(context).setTitle("PeopleHub update").setMessage(text)
-                .setPositiveButton("OK", null).show()
+    private fun showError(context: Context, message: String) {
+        val activity = context as? Activity ?: return
+        activity.runOnUiThread {
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                AlertDialog.Builder(activity).setTitle("PeopleHub update")
+                    .setMessage(message).setPositiveButton("OK", null).show()
+            }
         }
     }
 }
