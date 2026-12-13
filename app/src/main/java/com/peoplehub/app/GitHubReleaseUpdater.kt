@@ -28,6 +28,7 @@ object GitHubReleaseUpdater {
     private const val PREFS = "peoplehub_update_prefs"
     private const val KEY_DISMISSED = "dismissed_version"
     private const val KEY_DOWNLOAD_ID = "active_download_id"
+    private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun check(context: Context, force: Boolean = false) {
@@ -228,8 +229,19 @@ object GitHubReleaseUpdater {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_DOWNLOAD_ID).apply()
     }
 
+    /** Retry a previously downloaded APK after the user returns from Android install-permission settings. */
+    fun onHostResume(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_PENDING_INSTALL_URI, null) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) return
+        prefs.edit().remove(KEY_PENDING_INSTALL_URI).apply()
+        install(context, Uri.parse(saved))
+    }
+
     private fun install(context: Context, uri: Uri) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_PENDING_INSTALL_URI, uri.toString()).apply()
             AlertDialog.Builder(context).setTitle("Allow APK installation")
                 .setMessage("Android needs permission for PeopleHub to install its downloaded update.")
                 .setPositiveButton("Open settings") { _, _ ->
