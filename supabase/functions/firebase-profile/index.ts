@@ -202,14 +202,63 @@ Deno.serve(async (req: Request) => {
     const validation = validatePost(input);
     if (!validation.ok) return json(400, { error: validation.error });
     const { body, visibility } = validation;
-    const { data: created, error } = await admin.from("posts")
-      .insert({ author_id: currentProfile.id, body, visibility })
-      .select(POST_FIELDS).single();
+    const destinationType = input.destination_type === "page" || input.destination_type === "group" ? input.destination_type : "profile";
+    const destinationId = typeof input.destination_id === "string" ? input.destination_id : "";
+    const insert: Record<string, unknown> = { author_id: currentProfile.id, body, visibility, page_id: null, group_id: null };
+    if (destinationType !== "profile") {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) {
+        return json(400, { error: "A valid destination_id is required." });
+      }
+      if (destinationType === "page") {
+        const { data: membership, error } = await admin.from("page_members").select("role")
+          .eq("page_id", destinationId).eq("user_id", currentProfile.id)
+          .in("role", ["owner", "admin", "editor"]).maybeSingle();
+        if (error) return json(500, { error: "Could not verify Page publishing permissions." });
+        if (!membership) return json(403, { error: "You need Page owner, admin, or editor access to publish here." });
+        insert.page_id = destinationId;
+      } else {
+        const { data: membership, error } = await admin.from("group_members").select("role")
+          .eq("group_id", destinationId).eq("user_id", currentProfile.id).eq("status", "active")
+          .in("role", ["owner", "admin", "moderator", "member"]).maybeSingle();
+        if (error) return json(500, { error: "Could not verify Group publishing permissions." });
+        if (!membership) return json(403, { error: "Join this Group before publishing to it." });
+        insert.group_id = destinationId;
+      }
+    }
+    const { data: created, error } = await admin.from("posts").insert(insert).select(POST_FIELDS).single();
     if (error || !created) {
       console.error("Post creation failed", error?.code ?? "unknown");
       return json(500, { error: "Could not publish your post." });
     }
     return json(201, { post: created });
+  }
+
+  if (action === "page_feed_read" || action === "group_feed_read") {
+    const isPage = action === "page_feed_read";
+    const id = typeof input.destination_id === "string" ? input.destination_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      return json(400, { error: "A valid destination_id is required." });
+    }
+    if (isPage) {
+      const { data: page, error: pageError } = await admin.from("pages").select("id").eq("id", id).maybeSingle();
+      if (pageError) return json(500, { error: "Could not load this Page." });
+      if (!page) return json(404, { error: "Page not found." });
+    } else {
+      const { data: group, error: groupError } = await admin.from("groups").select("id,privacy").eq("id", id).maybeSingle();
+      if (groupError) return json(500, { error: "Could not load this Group." });
+      if (!group) return json(404, { error: "Group not found." });
+      if (group.privacy === "private") {
+        const { data: membership, error } = await admin.from("group_members").select("id")
+          .eq("group_id", id).eq("user_id", currentProfile.id).eq("status", "active").maybeSingle();
+        if (error) return json(500, { error: "Could not verify Group membership." });
+        if (!membership) return json(403, { error: "Join this private Group to view its posts." });
+      }
+    }
+    const column = isPage ? "page_id" : "group_id";
+    const { data: posts, error } = await admin.from("posts").select(POST_FIELDS)
+      .eq(column, id).is("deleted_at", null).order("created_at", { ascending: false }).limit(50);
+    if (error) return json(500, { error: "Could not load this destination feed." });
+    return json(200, { posts: posts ?? [] });
   }
 
   if (action === "feed_read") {
