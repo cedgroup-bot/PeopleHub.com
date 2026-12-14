@@ -2,6 +2,7 @@ package com.peoplehub.app
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -12,9 +13,12 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private val teal = Color.rgb(24, 119, 242)
@@ -27,8 +31,30 @@ class MainActivity : Activity() {
     private lateinit var page: LinearLayout
     private lateinit var nav: LinearLayout
     private var selected = "Feed"
+    private val screenHistory = ArrayDeque<String>()
     private var channelFilter = "For you"
     private var profileTab = "Posts"
+    private var feedPosts: List<JSONObject> = emptyList()
+    private var feedLoading = false
+    private var feedLoaded = false
+    private var feedError: String? = null
+    private var activePost: JSONObject? = null
+    private var activeConversationId: String? = null
+    private var activeStory: JSONObject? = null
+    private var storiesCache: List<JSONObject> = emptyList()
+    private var storiesLoading = false
+    private var storiesError: String? = null
+    private var activeComments: List<JSONObject> = emptyList()
+    private var commentsLoading = false
+    private var commentsError: String? = null
+    private val communityCache = mutableMapOf<String, List<JSONObject>>()
+    private val communityLoading = mutableSetOf<String>()
+    private val communityErrors = mutableMapOf<String, String>()
+    private var activeCommunity: JSONObject? = null
+    private var activeCommunityType: String? = null
+    private val communityFeedCache = mutableMapOf<String, List<JSONObject>>()
+    private val communityFeedLoading = mutableSetOf<String>()
+    private val communityFeedErrors = mutableMapOf<String, String>()
 
     override fun onResume() {
         super.onResume()
@@ -38,7 +64,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!FirebaseAuthSession.hasSession(this)) {
-            startActivity(Intent(this, AuthActivity::class.java))
+            startActivity(Intent(this, AuthActivity::class.java).setData(intent.data))
             finish()
             return
         }
@@ -55,7 +81,45 @@ class MainActivity : Activity() {
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
+        handleIncomingIntent(intent)
         GitHubReleaseUpdater.check(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+        if (uri.scheme != "peoplehub" || uri.host != "post") return
+        val postId = uri.lastPathSegment ?: return
+        openSharedPost(postId)
+    }
+
+    private fun openSharedPost(postId: String) {
+        if (postId.isBlank()) return
+        activePost = null
+        open("Shared post")
+        Thread {
+            try {
+                val post = FeedRepository.readPost(postId)
+                runOnUiThread {
+                    activePost = post
+                    if (selected == "Shared post") render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    activePost = null
+                    if (selected == "Shared post") {
+                        page.removeAllViews()
+                        heading("Post unavailable", error.message ?: "This post may have been deleted or is private.")
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun header(): View = LinearLayout(this).apply {
@@ -117,7 +181,61 @@ class MainActivity : Activity() {
         return drawable
     }
 
-    private fun open(tab: String) { selected = tab; render() }
+    private fun open(tab: String) {
+        if (selected != tab) screenHistory.addLast(selected)
+        selected = tab
+        render()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (screenHistory.isNotEmpty()) {
+            selected = screenHistory.removeLast()
+            render()
+        } else if (selected != "Feed") {
+            selected = "Feed"
+            render()
+        } else super.onBackPressed()
+    }
+
+    private fun openComments(post: JSONObject) {
+        activePost = post
+        activeComments = emptyList()
+        commentsError = null
+        commentsLoading = true
+        open("Comments")
+        loadComments(post)
+    }
+
+    private fun loadComments(post: JSONObject) {
+        val postId = post.optString("id")
+        if (postId.isBlank()) { commentsLoading = false; commentsError = "This post cannot be opened for comments."; render(); return }
+        Thread {
+            try {
+                val result = FeedRepository.readComments(postId)
+                runOnUiThread { activeComments = result; commentsLoading = false; commentsError = null; if (selected == "Comments") render() }
+            } catch (error: Exception) {
+                runOnUiThread { commentsLoading = false; commentsError = error.message ?: "Could not load comments."; if (selected == "Comments") render() }
+            }
+        }.start()
+    }
+
+    private fun actionButton(text: String, click: () -> Unit): View =
+        smallButton(text).apply { setOnClickListener { click() } }
+
+    private fun infoRow(title: String, subtitle: String, click: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setBackgroundColor(Color.WHITE)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { click() }
+        }
+        row.addView(label(title, 16, ink, true))
+        row.addView(label(subtitle, 13, muted).apply { setPadding(0, dp(5), 0, 0) })
+        section(row, Color.WHITE, 1)
+    }
 
     private fun render() {
         page.removeAllViews()
@@ -127,6 +245,23 @@ class MainActivity : Activity() {
             "Channel" -> channels()
             "Profile" -> profile()
             "Menu" -> menu()
+            "Page feed", "Group feed" -> communityDetailScreen()
+            "Story detail" -> {
+                val story = activeStory
+                heading(story?.optJSONObject("author")?.optString("display_name") ?: "PeopleHub Story", "Text Story · expires 24 hours after publishing")
+                if (story == null) section(label("This Story is no longer available.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                else {
+                    section(label(story.optString("body"), 18, ink).apply { setPadding(dp(18), dp(22), dp(18), dp(22)) }, Color.WHITE, 8)
+                    section(label("Expires: " + story.optString("expires_at").replace("T", " ").take(16), 12, muted).apply { setPadding(dp(16), dp(10), dp(16), dp(10)) }, Color.WHITE, 8)
+                }
+                section(actionButton("Back to Feed") { open("Feed") }, Color.WHITE, 1)
+            }
+            "Shared post" -> {
+                heading("Shared post", "A post shared from PeopleHub.")
+                activePost?.let { postCard(it) } ?: section(label("Loading shared post…", 14, muted).apply {
+                    setPadding(dp(16), dp(20), dp(16), dp(20))
+                }, Color.WHITE, 8)
+            }
             else -> simpleScreen(selected)
         }
         buildNav()
@@ -149,17 +284,63 @@ class MainActivity : Activity() {
     }
 
     private fun feed() {
-        heading("Feed", "Your latest updates from friends and channels.")
+        heading("Feed", "Your latest updates from friends and the PeopleHub community.")
         val composer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
         composer.addView(circle(48), LinearLayout.LayoutParams(dp(48), dp(48)))
         val prompt = label("What's on your mind?", 16, muted)
         prompt.background = rounded(Color.WHITE, 28, Color.LTGRAY)
         prompt.setPadding(dp(18), dp(12), dp(18), dp(12))
         composer.addView(prompt, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-        prompt.setOnClickListener { open("Create post") }
+        prompt.setOnClickListener {
+            activeCommunity = null
+            activeCommunityType = null
+            open("Create post")
+        }
         section(composer, Color.WHITE, 8)
         stories()
-        repeat(3) { postCard() }
+        section(actionButton("Refresh feed") {
+            feedLoaded = false
+            feedError = null
+            loadFeed()
+        }, Color.WHITE, 8)
+        when {
+            feedLoading -> section(label("Loading your feed…", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+            feedError != null -> {
+                section(label(feedError ?: "Could not load your feed.", 14, muted).apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }, Color.WHITE, 8)
+                section(actionButton("Try again") { feedLoaded = false; loadFeed() }, Color.WHITE, 1)
+            }
+            feedPosts.isEmpty() -> section(label("No posts yet. Be the first to share something.", 14, muted).apply {
+                setPadding(dp(16), dp(22), dp(16), dp(22))
+            }, Color.WHITE, 8)
+            else -> feedPosts.forEach { postCard(it) }
+        }
+        if (!feedLoaded && !feedLoading) loadFeed()
+    }
+
+    private fun loadFeed() {
+        if (feedLoading) return
+        feedLoading = true
+        feedError = null
+        Thread {
+            try {
+                // Provision the profile for existing verified Firebase sessions before social queries.
+                ProfileRepository.ensureCurrentProfile()
+                val result = FeedRepository.readFeed()
+                runOnUiThread {
+                    feedPosts = result
+                    feedLoaded = true
+                    feedLoading = false
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    feedError = error.message ?: "Could not load your feed."
+                    feedLoaded = true
+                    feedLoading = false
+                    render()
+                }
+            }
+        }.start()
     }
 
     private fun stories() {
@@ -176,16 +357,46 @@ class MainActivity : Activity() {
             clipToPadding = false
         }
         val tiles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tiles.addView(storyTile("Your story", true), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
-        listOf("Alex Morgan", "Jamie Lee", "Taylor Cruz", "Sam Rivera").forEach { name ->
-            tiles.addView(storyTile(name, false), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
+        tiles.addView(storyTile("Your story", true, null), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
+        val uniqueAuthors = storiesCache.mapNotNull { story -> story.optJSONObject("author")?.let { author -> author.optString("id") to author } }
+            .distinctBy { it.first }
+        uniqueAuthors.forEach { (_, author) ->
+            val name = author.optString("display_name").ifBlank { author.optString("username").ifBlank { "PeopleHub member" } }
+            val story = storiesCache.firstOrNull { it.optJSONObject("author")?.optString("id") == author.optString("id") }
+            tiles.addView(storyTile(name, false, story), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
         }
         strip.addView(tiles)
         block.addView(strip)
+        if (storiesLoading) block.addView(label("Loading active Stories…", 12, muted).apply { setPadding(0, dp(8), 0, 0) })
+        if (storiesError != null) block.addView(label(storiesError ?: "Stories unavailable", 12, muted).apply { setPadding(0, dp(8), 0, 0) })
         section(block, Color.WHITE, 8)
+        if (!storiesLoading && storiesCache.isEmpty() && storiesError == null) loadStories()
     }
 
-    private fun storyTile(name: String, ownStory: Boolean): View {
+    private fun loadStories() {
+        if (storiesLoading) return
+        storiesLoading = true
+        storiesError = null
+        Thread {
+            try {
+                val result = StoryRepository.activeStories()
+                runOnUiThread {
+                    storiesCache = result
+                    storiesLoading = false
+                    storiesError = null
+                    if (selected == "Feed") render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    storiesLoading = false
+                    storiesError = error.message ?: "Could not load active Stories."
+                    if (selected == "Feed") render()
+                }
+            }
+        }.start()
+    }
+
+    private fun storyTile(name: String, ownStory: Boolean, story: JSONObject?): View {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -193,7 +404,7 @@ class MainActivity : Activity() {
             background = rounded(if (ownStory) Color.rgb(245, 247, 250) else Color.rgb(238, 243, 250), 12)
             isClickable = true
             isFocusable = true
-            setOnClickListener { open(if (ownStory) "Create story" else "Story: $name") }
+            setOnClickListener { if (ownStory) open("Create story") else { activeStory = story; open("Story detail") } }
         }
         val ring = LinearLayout(this).apply {
             gravity = Gravity.CENTER
@@ -222,7 +433,7 @@ class MainActivity : Activity() {
         return tile
     }
 
-    private fun postCard() {
+    private fun postCard(post: JSONObject) {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(10))
@@ -231,52 +442,222 @@ class MainActivity : Activity() {
         val author = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
-        names.addView(label("PeopleHub member", 15, ink, true))
-        names.addView(label("Just now · Public", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
+        names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · PeopleHub member" else "PeopleHub member", 15, ink, true))
+        val audience = if (post.optString("visibility") == "public") "Public" else "Friends"
+        val timestamp = post.optString("created_at").replace("T", " ").take(16)
+        names.addView(label("$timestamp · $audience", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
         author.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
-        author.addView(label("•••", 18, muted, true))
         card.addView(author)
-        card.addView(label("Sharing a moment with the PeopleHub community.", 15, ink).apply {
+        card.addView(label(post.optString("body"), 15, ink).apply {
             setPadding(0, dp(15), 0, dp(13))
             setLineSpacing(dp(2).toFloat(), 1f)
         })
-        card.addView(View(this).apply { background = rounded(Color.rgb(235, 238, 242), 12) },
-            LinearLayout.LayoutParams(-1, dp(205)))
-        val actions = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
-        }
-        listOf("Like", "Comment", "Share").forEach { text ->
-            actions.addView(label(text, 14, muted, true).apply {
-                gravity = Gravity.CENTER
-                background = selectableItemBackgroundBorderless()
-                setOnClickListener { open(if (text == "Comment") "Comments" else text) }
-            }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        }
+        val reactionCounts = post.optJSONObject("reaction_counts") ?: JSONObject()
+        var totalReactions = 0
+        val reactionKeys = reactionCounts.keys()
+        while (reactionKeys.hasNext()) totalReactions += reactionCounts.optInt(reactionKeys.next(), 0)
+        val commentCount = post.optInt("comment_count", 0)
+        card.addView(label(
+            "$totalReactions reactions  ·  $commentCount comments",
+            12, muted
+        ).apply { setPadding(0, dp(2), 0, dp(10)) })
         card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
+        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
+        val postId = post.optString("id")
+        val liked = post.optString("my_reaction") == "like"
+        val likeCount = post.optJSONObject("reaction_counts")?.optInt("like", 0) ?: 0
+        actions.addView(label(if (liked) "Liked · $likeCount" else if (likeCount > 0) "Like · $likeCount" else "Like", 14, if (liked) teal else muted, true).apply {
+            gravity = Gravity.CENTER
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener {
+                if (postId.isBlank()) {
+                    Toast.makeText(this@MainActivity, "This post is missing its identifier.", Toast.LENGTH_SHORT).show()
+                } else {
+                    isEnabled = false
+                    Thread {
+                        try {
+                            val result = FeedRepository.toggleLike(postId)
+                            runOnUiThread {
+                                post.put("my_reaction", result.optString("my_reaction").takeIf { it.isNotBlank() && it != "null" } ?: JSONObject.NULL)
+                                post.put("reaction_counts", result.optJSONObject("counts") ?: JSONObject())
+                                render()
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread { isEnabled = true; Toast.makeText(this@MainActivity, error.message ?: "Could not update reaction.", Toast.LENGTH_LONG).show() }
+                        }
+                    }.start()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions.addView(label("Comment", 14, muted, true).apply {
+            gravity = Gravity.CENTER
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener { openComments(post) }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions.addView(label("Repost", 14, muted, true).apply {
+            gravity = Gravity.CENTER
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener {
+                if (postId.isBlank()) {
+                    Toast.makeText(this@MainActivity, "This post is missing its identifier.", Toast.LENGTH_SHORT).show()
+                } else {
+                    isEnabled = false
+                    Thread {
+                        try {
+                            FeedRepository.repost(postId)
+                            runOnUiThread {
+                                Toast.makeText(this@MainActivity, "Post added to your profile.", Toast.LENGTH_SHORT).show()
+                                feedLoaded = false
+                                loadFeed()
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                isEnabled = true
+                                Toast.makeText(this@MainActivity, error.message ?: "Could not repost.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }.start()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions.addView(label("Share", 14, muted, true).apply {
+            gravity = Gravity.CENTER
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener { sharePost(post) }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
         card.addView(actions)
         section(card, Color.WHITE, 8)
     }
 
-    private fun friends() {
-        heading("Friends", "Requests and suggestions")
-        section(label("Friend requests", 19, ink, true), Color.WHITE)
-        repeat(2) { personRow("Friend request", "Confirm", "Delete") }
-        section(label("People you may know", 19, ink, true), Color.WHITE, 8)
-        repeat(3) { personRow("PeopleHub member", "Add friend", "Remove") }
+    /**
+     * Opens Android's native Sharesheet. Share only the post text until PeopleHub
+     * has a canonical public post URL; never fabricate a deep link.
+     */
+    private fun sharePost(post: JSONObject) {
+        val body = post.optString("body").trim()
+        if (body.isBlank()) {
+            Toast.makeText(this, "This post has no text to share.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val postId = post.optString("id")
+        if (postId.isBlank()) {
+            Toast.makeText(this, "This post is missing its identifier.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val postLink = Uri.Builder().scheme("peoplehub").authority("post").appendPath(postId).build().toString()
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "A post on PeopleHub")
+            putExtra(Intent.EXTRA_TEXT, "$body\n\nOpen in PeopleHub: $postLink")
+        }
+        startActivity(Intent.createChooser(shareIntent, "Share post"))
     }
 
-    private fun personRow(name: String, primary: String, secondary: String) {
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(10)); setBackgroundColor(Color.WHITE) }
-        row.addView(circle(62), LinearLayout.LayoutParams(dp(62), dp(62)))
-        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        details.addView(label(name, 15, ink, true))
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(smallButton(primary), LinearLayout.LayoutParams(0, dp(42), 1f))
-        buttons.addView(smallButton(secondary), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
-        details.addView(buttons)
+    private fun friends() {
+        heading("Friends", "Find people, manage requests, and connect.")
+        val searchField = EditText(this).apply { hint = "Search by name or username"; setSingleLine(true) }
+        section(searchField, Color.WHITE, 8)
+        section(actionButton("Search people") {
+            val query = searchField.text.toString().trim()
+            if (query.length < 2) Toast.makeText(this, "Enter at least two characters.", Toast.LENGTH_SHORT).show()
+            else runFriendSearch(query)
+        }, Color.WHITE, 1)
+        section(actionButton("Refresh friends and requests") { loadFriendScreen() }, Color.WHITE, 8)
+        loadFriendScreen()
+    }
+
+    private fun loadFriendScreen() {
+        page.removeAllViews()
+        heading("Friends", "Find people, manage requests, and connect.")
+        val searchField = EditText(this).apply { hint = "Search by name or username"; setSingleLine(true) }
+        section(searchField, Color.WHITE, 8)
+        section(actionButton("Search people") {
+            val query = searchField.text.toString().trim()
+            if (query.length < 2) Toast.makeText(this, "Enter at least two characters.", Toast.LENGTH_SHORT).show()
+            else runFriendSearch(query)
+        }, Color.WHITE, 1)
+        section(actionButton("Refresh friends and requests") { loadFriendScreen() }, Color.WHITE, 8)
+        section(label("Loading friends and requests…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+        Thread {
+            try {
+                val requests = FriendRepository.incomingRequests()
+                val friends = FriendRepository.friends()
+                runOnUiThread {
+                    page.removeAllViews()
+                    heading("Friends", "Find people, manage requests, and connect.")
+                    val refreshedSearch = EditText(this).apply { hint = "Search by name or username"; setSingleLine(true) }
+                    section(refreshedSearch, Color.WHITE, 8)
+                    section(actionButton("Search people") {
+                        val query = refreshedSearch.text.toString().trim()
+                        if (query.length < 2) Toast.makeText(this, "Enter at least two characters.", Toast.LENGTH_SHORT).show()
+                        else runFriendSearch(query)
+                    }, Color.WHITE, 1)
+                    section(actionButton("Refresh friends and requests") { loadFriendScreen() }, Color.WHITE, 8)
+                    section(label("Friend requests (" + requests.size + ")", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
+                    requests.forEach { item ->
+                        val person = item.optJSONObject("profile") ?: return@forEach
+                        friendRow(person, "Accept") {
+                            Thread { try { FriendRepository.accept(item.optString("request_id")); runOnUiThread { loadFriendScreen() } }
+                                catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Action failed.", Toast.LENGTH_LONG).show() } } }.start()
+                        }
+                    }
+                    section(label("Your friends (" + friends.size + ")", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
+                    friends.forEach { item ->
+                        val person = item.optJSONObject("profile") ?: return@forEach
+                        friendRow(person, "Remove") {
+                            Thread { try { FriendRepository.remove(item.optString("friendship_id")); runOnUiThread { loadFriendScreen() } }
+                                catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Action failed.", Toast.LENGTH_LONG).show() } } }.start()
+                        }
+                    }
+                    if (requests.isEmpty() && friends.isEmpty()) section(label("No friends or pending requests yet. Search members above to connect.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    page.removeAllViews()
+                    heading("Friends", "Find people, manage requests, and connect.")
+                    section(label(error.message ?: "Could not load friends.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    section(actionButton("Try again") { loadFriendScreen() }, Color.WHITE, 1)
+                }
+            }
+        }.start()
+    }
+
+    private fun runFriendSearch(query: String) {
+        Thread {
+            try {
+                val result = FriendRepository.search(query)
+                runOnUiThread {
+                    page.removeAllViews()
+                    heading("Search results", "Members matching your search.")
+                    section(actionButton("Back to Friends") { open("Friends") }, Color.WHITE, 8)
+                    if (result.isEmpty()) section(label("No matching members found.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    result.forEach { person ->
+                        val status = person.optString("friendship_status")
+                        val direction = person.optString("request_direction")
+                        val action = when { status == "accepted" -> "Friends"; status == "pending" && direction == "incoming" -> "Accept"; status == "pending" -> "Requested"; else -> "Add friend" }
+                        friendRow(person, action) {
+                            if (action == "Add friend" || action == "Accept") Thread {
+                                try {
+                                    if (action == "Accept") FriendRepository.sendRequest(person.optString("id")) else FriendRepository.sendRequest(person.optString("id"))
+                                    runOnUiThread { Toast.makeText(this, "Friend relationship updated.", Toast.LENGTH_SHORT).show(); open("Friends") }
+                                } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Action failed.", Toast.LENGTH_LONG).show() } }
+                            }.start()
+                        }
+                    }
+                }
+            } catch (error: Exception) { runOnUiThread { Toast.makeText(this, error.message ?: "Search failed.", Toast.LENGTH_LONG).show() } }
+        }.start()
+    }
+
+    private fun friendRow(person: JSONObject, action: String, onAction: () -> Unit) {
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); setBackgroundColor(Color.WHITE) }
+        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
+        details.addView(label(person.optString("display_name", "PeopleHub member"), 15, ink, true))
+        person.optString("username").takeIf { it.isNotBlank() }?.let { details.addView(label("@" + it, 12, muted)) }
+        details.addView(smallButton(action).apply { setOnClickListener { onAction() } }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(5) })
+        row.addView(circle(54), LinearLayout.LayoutParams(dp(54), dp(54)))
         row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-        page.addView(row)
+        section(row, Color.WHITE, 1)
     }
 
     private fun channels() {
@@ -294,8 +675,8 @@ class MainActivity : Activity() {
             val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
             card.addView(View(this@MainActivity).apply { background = rounded(pale, 12) }, LinearLayout.LayoutParams(-1, dp(210)))
             card.addView(label("▶", 32, muted, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, dp(0)).apply { height = dp(0) })
-            card.addView(label("PeopleHub channel", 15, ink, true).apply { setPadding(0, dp(12), 0, 0) })
-            card.addView(label("Video preview · Tap to view", 13, muted))
+            card.addView(label("PeopleHub channel", 15, ink, true).apply { setPadding(0, dp(12), 0, 0); setOnClickListener { open("Channel: PeopleHub") } })
+            card.addView(label("Video preview · Tap to view", 13, muted).apply { setOnClickListener { open("Video: PeopleHub channel") } })
             section(card, Color.WHITE, 8)
         }
     }
@@ -307,14 +688,14 @@ class MainActivity : Activity() {
         details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
         details.addView(label("Your name", 23, ink, true).apply { setPadding(0, dp(12), 0, dp(4)) })
         details.addView(label("Add a short bio", 15, muted))
-        details.addView(smallButton("Edit profile").apply { setTextColor(Color.WHITE); background = rounded(teal, 8) }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14) })
+        details.addView(smallButton("Edit profile").apply { setTextColor(Color.WHITE); background = rounded(teal, 8); setOnClickListener { open("Edit profile") } }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14) })
         section(details, Color.WHITE)
         val tabs = LinearLayout(this).apply { setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
         listOf("Posts", "About", "Photos").forEach { t ->
             tabs.addView(label(t, 15, if (profileTab == t) teal else muted, true).apply { gravity = Gravity.CENTER; setOnClickListener { profileTab = t; render() } }, LinearLayout.LayoutParams(0, dp(42), 1f))
         }
         section(tabs, Color.WHITE, 8)
-        if (profileTab == "Posts") repeat(2) { postCard() } else section(label("$profileTab information will appear here.", 15, muted), Color.WHITE)
+        if (profileTab == "Posts") feedPosts.forEach { postCard(it) } else section(label("$profileTab information will appear here.", 15, muted), Color.WHITE)
     }
 
     private fun menu() {
@@ -353,26 +734,448 @@ class MainActivity : Activity() {
         section(group, Color.WHITE, 8)
     }
 
-    private fun simpleScreen(title: String) {
-        heading(title, "Everything you need, in one place.")
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(28), dp(36), dp(28), dp(36))
-            setBackgroundColor(Color.WHITE)
+    private fun communityScreen(title: String) {
+        val isPages = title == "Pages"
+        val key = if (isPages) "Pages" else "Groups"
+        heading(key, if (isPages) "Create and manage your PeopleHub Pages." else "Create and manage your PeopleHub Groups.")
+        section(actionButton(if (isPages) "Create a Page" else "Create a Group") {
+            open(if (isPages) "Create page" else "Create group")
+        }, Color.WHITE, 8)
+        section(actionButton("Refresh $key") {
+            communityCache.remove(key)
+            communityErrors.remove(key)
+            render()
+        }, Color.WHITE, 1)
+        val cached = communityCache[key]
+        when {
+            communityLoading.contains(key) -> section(label("Loading your $key…", 14, muted).apply {
+                setPadding(dp(16), dp(20), dp(16), dp(20))
+            }, Color.WHITE, 8)
+            communityErrors.containsKey(key) -> {
+                section(label(communityErrors[key] ?: "Could not load $key.", 14, muted).apply {
+                    setPadding(dp(16), dp(16), dp(16), dp(8))
+                }, Color.WHITE, 8)
+                section(actionButton("Try again") {
+                    communityCache.remove(key)
+                    communityErrors.remove(key)
+                    render()
+                }, Color.WHITE, 1)
+            }
+            cached == null -> {
+                section(label("Your $key will appear here.", 14, muted).apply {
+                    setPadding(dp(16), dp(20), dp(16), dp(20))
+                }, Color.WHITE, 8)
+                communityLoading.add(key)
+                Thread {
+                    try {
+                        val result = if (isPages) CommunityRepository.myPages() else CommunityRepository.myGroups()
+                        runOnUiThread {
+                            communityCache[key] = result
+                            communityLoading.remove(key)
+                            render()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            communityErrors[key] = error.message ?: "Could not load $key."
+                            communityLoading.remove(key)
+                            render()
+                        }
+                    }
+                }.start()
+            }
+            cached.isEmpty() -> section(label("You have not joined or created any ${key.lowercase()} yet.", 14, muted).apply {
+                setPadding(dp(16), dp(20), dp(16), dp(20))
+            }, Color.WHITE, 8)
+            else -> cached.forEach { membership ->
+                val item = membership.optJSONObject(if (isPages) "page" else "group") ?: membership
+                val name = item.optString("name", if (isPages) "Page" else "Group")
+                val description = item.optString("description").ifBlank { if (isPages) "PeopleHub Page" else item.optString("privacy", "public").replaceFirstChar { it.uppercase() } + " Group" }
+                infoRow(name, description) {
+                    activeCommunity = item
+                    activeCommunityType = if (isPages) "page" else "group"
+                    open(if (isPages) "Page feed" else "Group feed")
+                }
+            }
         }
-        panel.addView(label(title.take(1).uppercase(), 30, teal, true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(softBlue, 28)
-            setPadding(dp(22), dp(15), dp(22), dp(15))
-        })
-        panel.addView(label("$title is ready for the next feature step.", 15, muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, 0)
-        })
-        section(panel, Color.WHITE, 8)
     }
 
+    private fun communityDetailScreen() {
+        val community = activeCommunity
+        val type = activeCommunityType
+        if (community == null || (type != "page" && type != "group")) {
+            heading("Community unavailable", "Return to Pages or Groups and select a community.")
+            return
+        }
+        val isPage = type == "page"
+        val name = community.optString("name", if (isPage) "Page" else "Group")
+        val id = community.optString("id")
+        val key = type + ":" + id
+        heading(name, community.optString("description").ifBlank { if (isPage) "PeopleHub Page feed" else "PeopleHub Group feed" })
+        section(actionButton("Write a post as " + name) { open("Create post") }, Color.WHITE, 8)
+        section(actionButton("Refresh feed") {
+            communityFeedCache.remove(key)
+            communityFeedErrors.remove(key)
+            render()
+        }, Color.WHITE, 1)
+        when {
+            communityFeedLoading.contains(key) -> section(label("Loading " + name + " posts…", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+            communityFeedErrors.containsKey(key) -> {
+                section(label(communityFeedErrors[key] ?: "Could not load this feed.", 14, muted).apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }, Color.WHITE, 8)
+                section(actionButton("Try again") { communityFeedCache.remove(key); communityFeedErrors.remove(key); render() }, Color.WHITE, 1)
+            }
+            communityFeedCache[key] == null -> {
+                section(label("Loading community posts…", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+                communityFeedLoading.add(key)
+                Thread {
+                    try {
+                        val posts = FeedRepository.readDestinationFeed(type, id)
+                        runOnUiThread {
+                            communityFeedCache[key] = posts
+                            communityFeedLoading.remove(key)
+                            if (selected == (if (isPage) "Page feed" else "Group feed")) render()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            communityFeedErrors[key] = error.message ?: "Could not load this community feed."
+                            communityFeedLoading.remove(key)
+                            if (selected == (if (isPage) "Page feed" else "Group feed")) render()
+                        }
+                    }
+                }.start()
+            }
+            communityFeedCache[key].isNullOrEmpty() -> section(label("No posts yet. Be the first to publish as " + name + ".", 14, muted).apply { setPadding(dp(16), dp(22), dp(16), dp(22)) }, Color.WHITE, 8)
+            else -> communityFeedCache[key]?.forEach { postCard(it) }
+        }
+    }
+    private fun createCommunityScreen(title: String) {
+        val isPage = title == "Create page"
+        val kind = if (isPage) "Page" else "Group"
+        heading("Create a $kind", "Set up a $kind for your PeopleHub community.")
+        val name = EditText(this).apply {
+            hint = "$kind name"
+            setSingleLine(true)
+            maxLines = 1
+        }
+        val description = EditText(this).apply {
+            hint = "Description (optional)"
+            minLines = 3
+            gravity = Gravity.TOP
+        }
+        section(name, Color.WHITE, 8)
+        section(description, Color.WHITE, 1)
+        var privacy = "public"
+        if (!isPage) {
+            lateinit var privacyButton: View
+            privacyButton = actionButton("Group privacy: Public") {
+                privacy = if (privacy == "public") "private" else "public"
+                (privacyButton as? Button)?.text = "Group privacy: " + privacy.replaceFirstChar { it.uppercase() }
+            }
+            section(privacyButton, Color.WHITE, 1)
+        }
+        section(actionButton("Create $kind") {
+            val enteredName = name.text.toString().trim()
+            if (enteredName.isBlank()) {
+                Toast.makeText(this, "Enter a $kind name.", Toast.LENGTH_SHORT).show()
+            } else {
+                Thread {
+                    try {
+                        if (isPage) CommunityRepository.createPage(enteredName, description.text.toString().trim())
+                        else CommunityRepository.createGroup(enteredName, description.text.toString().trim(), privacy)
+                        runOnUiThread {
+                            val destination = if (isPage) "Pages" else "Groups"
+                            communityCache.remove(destination)
+                            communityErrors.remove(destination)
+                            selected = destination
+                            render()
+                            Toast.makeText(this, "$kind created.", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            Toast.makeText(this, error.message ?: "Could not create this $kind.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
+            }
+        }, Color.WHITE, 1)
+    }
+
+    private fun messengerScreen() {
+        heading("Messenger", "Private conversations with your accepted PeopleHub friends.")
+        val search = EditText(this).apply { hint = "Find a friend by name or username"; setSingleLine(true) }
+        section(search, Color.WHITE, 8)
+        section(actionButton("Find friends to message") {
+            val query = search.text.toString().trim()
+            if (query.length < 2) Toast.makeText(this, "Enter at least two characters.", Toast.LENGTH_SHORT).show()
+            else Thread {
+                try {
+                    val people = FriendRepository.search(query)
+                    runOnUiThread {
+                        section(label("People", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
+                        if (people.isEmpty()) section(label("No matching members.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                        people.forEach { person ->
+                            val isFriend = person.optString("friendship_status") == "accepted"
+                            friendRow(person, if (isFriend) "Message" else "Add friend first") {
+                                if (!isFriend) Toast.makeText(this, "Messaging is available after the friend request is accepted.", Toast.LENGTH_LONG).show()
+                                else Thread {
+                                    try {
+                                        val conversation = MessagingRepository.createConversation(person.optString("id"))
+                                        runOnUiThread {
+                                            activeConversationId = conversation.optString("id")
+                                            open("Chat: " + person.optString("display_name", "PeopleHub member"))
+                                        }
+                                    } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not start chat.", Toast.LENGTH_LONG).show() } }
+                                }.start()
+                            }
+                        }
+                    }
+                } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Member search failed.", Toast.LENGTH_LONG).show() } }
+            }.start()
+        }, Color.WHITE, 1)
+        section(label("Your chats", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
+        Thread {
+            try {
+                val conversations = MessagingRepository.conversations()
+                runOnUiThread {
+                    if (conversations.isEmpty()) section(label("No conversations yet. Search for a friend above to start one.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    conversations.forEach { conversation ->
+                        val person = conversation.optJSONObject("other_profile")
+                        val name = person?.optString("display_name")?.takeIf { it.isNotBlank() } ?: "PeopleHub member"
+                        val last = conversation.optJSONObject("last_message")?.optString("body") ?: "Start a conversation"
+                        infoRow(name, last) {
+                            activeConversationId = conversation.optString("id")
+                            open("Chat: " + name)
+                        }
+                    }
+                }
+            } catch (e: Exception) { runOnUiThread { section(label(e.message ?: "Could not load conversations.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8) } }
+        }.start()
+    }
+
+    private fun chatScreen(title: String) {
+        heading(title.removePrefix("Chat: "), "Direct messages")
+        val conversationId = activeConversationId
+        if (conversationId.isNullOrBlank()) {
+            section(label("This chat has no conversation ID. Open it from Messenger.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+            section(actionButton("Back to Messenger") { open("Messenger") }, Color.WHITE, 1)
+            return
+        }
+        section(label("Loading messages…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+        val composer = EditText(this).apply { hint = "Write a message"; minLines = 2; gravity = Gravity.TOP }
+        Thread {
+            try {
+                val ownId = ProfileRepository.ensureCurrentProfile().optJSONObject("profile")?.optString("id").orEmpty()
+                val messages = MessagingRepository.messages(conversationId)
+                runOnUiThread {
+                    page.removeAllViews()
+                    heading(title.removePrefix("Chat: "), "Direct messages")
+                    messages.forEach { message ->
+                        val isMine = message.optString("sender_id") == ownId
+                        val bubble = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); setBackgroundColor(if (isMine) pale else Color.WHITE) }
+                        bubble.addView(label(if (isMine) "You" else title.removePrefix("Chat: "), 12, teal, true))
+                        bubble.addView(label(message.optString("body"), 15, ink).apply { setPadding(0, dp(4), 0, 0) })
+                        bubble.addView(label(message.optString("created_at").replace("T", " ").take(16), 11, muted).apply { setPadding(0, dp(4), 0, 0) })
+                        section(bubble, Color.WHITE, 6)
+                    }
+                    if (messages.isEmpty()) section(label("No messages yet. Say hello.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    section(composer, Color.WHITE, 8)
+                    section(actionButton("Send message") {
+                        val body = composer.text.toString().trim()
+                        if (body.isEmpty()) Toast.makeText(this, "Write a message first.", Toast.LENGTH_SHORT).show()
+                        else Thread {
+                            try { MessagingRepository.send(conversationId, body); runOnUiThread { Toast.makeText(this, "Message sent.", Toast.LENGTH_SHORT).show(); chatScreen(title) } }
+                            catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not send message.", Toast.LENGTH_LONG).show() } }
+                        }.start()
+                    }, Color.WHITE, 1)
+                    section(actionButton("Refresh messages") { chatScreen(title) }, Color.WHITE, 1)
+                }
+            } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not load messages.", Toast.LENGTH_LONG).show() } }
+        }.start()
+    }
+
+    private fun simpleScreen(title: String) {
+        heading(title, "Open and navigate PeopleHub features.")
+        when {
+            title == "Search" -> {
+                val field = EditText(this).apply { hint = "Search people, posts and channels"; setSingleLine(true) }
+                section(field, Color.WHITE, 8)
+                section(actionButton("Search") {
+                    val q = field.text.toString().trim()
+                    if (q.isEmpty()) Toast.makeText(this, "Enter a search term.", Toast.LENGTH_SHORT).show()
+                    else open("Search results: " + q)
+                }, Color.WHITE, 1)
+                infoRow("Friends", "Find and connect with people") { open("Friends") }
+                infoRow("Channels", "Discover videos and channels") { open("Channel") }
+                infoRow("Groups", "Explore communities") { open("Groups") }
+            }
+            title == "Messenger" -> messengerScreen()
+            title.startsWith("Chat: ") -> chatScreen(title)
+            title == "Create post" || title == "Create story" -> {
+                val field = EditText(this).apply {
+                    hint = if (title == "Create post") "What's on your mind?" else "Add text to your story"
+                    minLines = 4
+                    gravity = Gravity.TOP
+                }
+                section(field, Color.WHITE, 8)
+                if (title == "Create post") {
+                    var visibility = "friends"
+                    lateinit var audienceButton: View
+                    audienceButton = actionButton("Audience: Friends") {
+                        visibility = if (visibility == "friends") "public" else "friends"
+                        (audienceButton as? Button)?.text = "Audience: " + visibility.replaceFirstChar { c -> c.uppercase() }
+                    }
+                    section(audienceButton, Color.WHITE, 1)
+                    val destinationType = activeCommunityType ?: "profile"
+                    val destinationId = activeCommunity?.optString("id")?.takeIf { destinationType != "profile" }
+                    if (destinationId != null) {
+                        section(label("Publishing as " + (activeCommunity?.optString("name") ?: "community"), 13, teal, true).apply {
+                            setPadding(dp(16), dp(8), dp(16), dp(8))
+                        }, Color.WHITE, 1)
+                    }
+                    section(actionButton("Publish post") {
+                        val body = field.text.toString().trim()
+                        if (body.isEmpty()) {
+                            Toast.makeText(this, "Write something before publishing.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Thread {
+                                try {
+                                    val created = FeedRepository.createPost(body, visibility, destinationType, destinationId)
+                                    runOnUiThread {
+                                        if (destinationType == "profile") {
+                                            feedPosts = listOf(created) + feedPosts.filterNot { it.optString("id") == created.optString("id") }
+                                            feedLoaded = true
+                                            feedError = null
+                                            selected = "Feed"
+                                        } else {
+                                            val key = destinationType + ":" + destinationId
+                                            communityFeedCache[key] = listOf(created) + (communityFeedCache[key] ?: emptyList())
+                                            selected = if (destinationType == "page") "Page feed" else "Group feed"
+                                        }
+                                        render()
+                                        Toast.makeText(this, "Your post was published.", Toast.LENGTH_SHORT).show()
+                                    }
+                                } catch (error: Exception) {
+                                    runOnUiThread {
+                                        Toast.makeText(this, error.message ?: "Could not publish your post.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }.start()
+                        }
+                    }, Color.WHITE, 1)
+                } else {
+                    var storyVisibility = "friends"
+                    lateinit var storyAudience: View
+                    storyAudience = actionButton("Audience: Friends") {
+                        storyVisibility = if (storyVisibility == "friends") "public" else "friends"
+                        (storyAudience as? Button)?.text = "Audience: " + storyVisibility.replaceFirstChar { it.uppercase() }
+                    }
+                    section(storyAudience, Color.WHITE, 1)
+                    section(label("Text Stories are visible to your selected audience and expire after 24 hours.", 12, muted).apply {
+                        setPadding(dp(16), dp(8), dp(16), dp(8))
+                    }, Color.WHITE, 1)
+                    section(actionButton("Share story") {
+                        val body = field.text.toString().trim()
+                        if (body.isEmpty()) Toast.makeText(this, "Add text to your Story first.", Toast.LENGTH_SHORT).show()
+                        else Thread {
+                            try {
+                                StoryRepository.publish(body, storyVisibility)
+                                val refreshed = StoryRepository.activeStories()
+                                runOnUiThread {
+                                    storiesCache = refreshed
+                                    storiesError = null
+                                    storiesLoading = false
+                                    selected = "Feed"
+                                    render()
+                                    Toast.makeText(this, "Story shared. It expires in 24 hours.", Toast.LENGTH_LONG).show()
+                                }
+                            } catch (error: Exception) {
+                                runOnUiThread { Toast.makeText(this, error.message ?: "Could not share Story.", Toast.LENGTH_LONG).show() }
+                            }
+                        }.start()
+                    }, Color.WHITE, 1)
+                }
+            }
+            title == "Comments" -> {
+                val post = activePost
+                if (post == null) {
+                    section(label("Choose a post before opening comments.", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+                } else {
+                    section(label(post.optString("body"), 15, ink).apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }, Color.WHITE, 8)
+                    when {
+                        commentsLoading -> section(label("Loading comments…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
+                        commentsError != null -> section(label(commentsError ?: "Could not load comments.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
+                        activeComments.isEmpty() -> section(label("No comments yet. Start the conversation.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
+                        else -> activeComments.forEach { comment ->
+                            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
+                            row.addView(label("PeopleHub member", 13, ink, true))
+                            row.addView(label(comment.optString("body"), 14, ink).apply { setPadding(0, dp(5), 0, 0) })
+                            row.addView(label(comment.optString("created_at").replace("T", " ").take(16), 11, muted).apply { setPadding(0, dp(4), 0, 0) })
+                            section(row, Color.WHITE, 1)
+                        }
+                    }
+                    val field = EditText(this).apply { hint = "Write a comment"; minLines = 2; gravity = Gravity.TOP }
+                    section(field, Color.WHITE, 8)
+                    section(actionButton("Post comment") {
+                        val body = field.text.toString().trim()
+                        if (body.isEmpty()) {
+                            Toast.makeText(this, "Write a comment first.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Thread {
+                                try {
+                                    FeedRepository.createComment(post.optString("id"), body)
+                                    val result = FeedRepository.readComments(post.optString("id"))
+                                    runOnUiThread { activeComments = result; commentsError = null; commentsLoading = false; render(); Toast.makeText(this, "Comment published.", Toast.LENGTH_SHORT).show() }
+                                } catch (error: Exception) {
+                                    runOnUiThread { Toast.makeText(this, error.message ?: "Could not publish comment.", Toast.LENGTH_LONG).show() }
+                                }
+                            }.start()
+                        }
+                    }, Color.WHITE, 1)
+                    section(actionButton("Refresh comments") { commentsLoading = true; render(); loadComments(post) }, Color.WHITE, 1)
+                }
+            }
+            title == "Pages" || title == "Groups" -> communityScreen(title)
+            title == "Create page" || title == "Create group" -> createCommunityScreen(title)
+            title == "Notifications" -> {
+                infoRow("You're all caught up", "New activity will appear here.") { }
+                section(actionButton("Mark all as read") {
+                    Toast.makeText(this, "Notifications service is not connected yet.", Toast.LENGTH_LONG).show()
+                }, Color.WHITE, 8)
+            }
+            title == "Settings" -> {
+                infoRow("Profile", "Edit your profile information") { open("Profile") }
+                infoRow("Security and privacy", "Review account security") { open("Security and privacy") }
+                infoRow("Notifications", "Notification preferences") { open("Notification settings") }
+                infoRow("About PeopleHub", "Application information") { open("About PeopleHub") }
+            }
+            title == "Security and privacy" -> {
+                infoRow("Password and sign-in", "Firebase protects your account sign-in") {
+                    Toast.makeText(this, "Use Forgot password from the sign-in screen.", Toast.LENGTH_LONG).show()
+                }
+                infoRow("Privacy controls", "Profile visibility and data controls") {
+                    Toast.makeText(this, "Privacy controls need the account settings service.", Toast.LENGTH_LONG).show()
+                }
+                infoRow("Log out", "Sign out of this device") { open("Log out") }
+            }
+            title == "Log out" -> section(actionButton("Confirm log out") {
+                Thread {
+                    FirebaseAuthSession.signOut(this)
+                    runOnUiThread {
+                        startActivity(Intent(this, AuthActivity::class.java))
+                        finish()
+                    }
+                }.start()
+            }, Color.WHITE, 8)
+            title == "Search results: " + title.removePrefix("Search results: ") -> {
+                section(label("Search results will appear when the search service is connected.", 15, muted), Color.WHITE, 8)
+            }
+            else -> {
+                section(label(title + " is a working navigation destination. Live content requires its connected data service.", 15, muted).apply {
+                    setPadding(dp(18), dp(20), dp(18), dp(20))
+                }, Color.WHITE, 8)
+                section(actionButton("Back to Feed") { open("Feed") }, Color.WHITE, 1)
+            }
+        }
+    }
 
         private fun vectorIcon(name: String, tint: Int): View = object : View(this) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
