@@ -40,3 +40,22 @@ export function validatePost(input: Record<string, unknown>):
   }
   return { ok: true, body, visibility };
 }
+
+export function validateComment(input: Record<string, unknown>):
+  | { ok: true; body: string }
+  | { ok: false; error: string } {
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (!body || body.length > 2000) return { ok: false, error: "Comment text must be between 1 and 2000 characters." };
+  return { ok: true, body };
+}
+
+export function validateReaction(input: Record<string, unknown>):
+  | { ok: true; reaction: "like" | "love" | "care" | "haha" | "wow" | "sad" | "angry" }
+  | { ok: false; error: string } {
+  const allowed = ["like", "love", "care", "haha", "wow", "sad", "angry"] as const;
+  const reaction = input.reaction === undefined ? "like" : input.reaction;
+  if (typeof reaction !== "string" || !allowed.includes(reaction as typeof allowed[number])) {
+    return { ok: false, error: "Unsupported reaction." };
+  }
+  return { ok: true, reaction: reaction as typeof allowed[number] };
+}
