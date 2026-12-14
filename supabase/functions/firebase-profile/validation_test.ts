@@ -109,3 +109,25 @@ Deno.test("reaction validation defaults to like and accepts supported reactions"
 Deno.test("reaction validation rejects unknown values and caller identity fields do not matter", () => {
   assertEquals(validateReaction({ reaction: "admin", user_id: "someone-else" }).ok, false);
 });
+
+
+Deno.test("post destinations default to profile publishing", () => {
+  assertEquals(validatePostDestination({}), {
+    ok: true,
+    destinationType: "profile",
+    destinationId: null,
+  });
+});
+
+Deno.test("post destinations reject unsupported destination types", () => {
+  assertEquals(validatePostDestination({ destination_type: "other" }).ok, false);
+});
+
+Deno.test("Page and Group destinations require valid UUIDs", () => {
+  assertEquals(validatePostDestination({ destination_type: "page", destination_id: "not-a-uuid" }).ok, false);
+  assertEquals(validatePostDestination({ destination_type: "group", destination_id: "550e8400-e29b-41d4-a716-446655440000" }), {
+    ok: true,
+    destinationType: "group",
+    destinationId: "550e8400-e29b-41d4-a716-446655440000",
+  });
+});
