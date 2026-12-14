@@ -3,6 +3,5 @@
 alter table public.profiles
   drop constraint if exists profiles_id_fkey;
 
-create unique index if not exists profiles_firebase_uid_unique
-  on public.profiles (firebase_uid)
-  where firebase_uid is not null;
+-- A partial unique index on firebase_uid already exists in this project:
+-- profiles_firebase_uid_uidx. Do not create a duplicate index here.
