@@ -36,6 +36,8 @@ object GitHubReleaseUpdater {
     private const val KEY_DOWNLOAD_ID = "active_download_id"
     private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
     private const val KEY_EXPECTED_SHA256 = "expected_apk_sha256"
+    private const val KEY_INSTALL_SESSION_PENDING = "install_session_pending"
+    private const val KEY_WAITING_FOR_INSTALL_PERMISSION = "waiting_for_install_permission"
     private val mainHandler = Handler(Looper.getMainLooper())
     // Prevent duplicate dynamic receivers when check()/onResume() repeatedly reconcile one active download.
     private val completionReceivers = ConcurrentHashMap<Long, BroadcastReceiver>()
@@ -45,6 +47,15 @@ object GitHubReleaseUpdater {
 
     fun check(context: Context, force: Boolean = false) {
         recoverDownload(context.applicationContext)
+        if (force) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val pendingUri = prefs.getString(KEY_PENDING_INSTALL_URI, null)
+            val sessionPending = prefs.getBoolean(KEY_INSTALL_SESSION_PENDING, false)
+            if (pendingUri != null && !sessionPending) {
+                showPendingInstallRetry(context, Uri.parse(pendingUri))
+                return
+            }
+        }
         if (!checkInFlight.compareAndSet(false, true)) return
         val appContext = context.applicationContext
         Thread {
@@ -316,13 +327,27 @@ object GitHubReleaseUpdater {
             .apply()
     }
 
-    /** Retry a previously downloaded APK after the user returns from Android install-permission settings. */
+    /** Retry permission-gated staging only after the user returns from Android settings. */
     fun onHostResume(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_WAITING_FOR_INSTALL_PERMISSION, false)) return
         val saved = prefs.getString(KEY_PENDING_INSTALL_URI, null) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) return
-        prefs.edit().remove(KEY_PENDING_INSTALL_URI).apply()
+        prefs.edit().putBoolean(KEY_WAITING_FOR_INSTALL_PERMISSION, false).apply()
         install(context, Uri.parse(saved))
+    }
+
+    private fun showPendingInstallRetry(context: Context, uri: Uri) {
+        val activity = context as? Activity ?: return
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+            AlertDialog.Builder(activity)
+                .setTitle("Finish PeopleHub update")
+                .setMessage("A verified update is already downloaded. Retry installation without downloading the APK again?")
+                .setPositiveButton("Retry install") { _, _ -> install(activity, uri) }
+                .setNegativeButton("Not now", null)
+                .show()
+        }
     }
 
     /**
@@ -333,7 +358,10 @@ object GitHubReleaseUpdater {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_PENDING_INSTALL_URI, uri.toString()).apply()
+                .putString(KEY_PENDING_INSTALL_URI, uri.toString())
+                .putBoolean(KEY_WAITING_FOR_INSTALL_PERMISSION, true)
+                .putBoolean(KEY_INSTALL_SESSION_PENDING, false)
+                .apply()
             AlertDialog.Builder(context).setTitle("Allow APK installation")
                 .setMessage("Allow PeopleHub to install its update. Android may still ask you to confirm the installation.")
                 .setPositiveButton("Open settings") { _, _ ->
@@ -380,16 +408,24 @@ object GitHubReleaseUpdater {
                 )
                 session.commit(pendingIntent.intentSender)
             }
+            // Retain the verified APK until PackageInstaller confirms success.
+            // If the user cancels, Menu > Check for updates can retry without downloading again.
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .remove(KEY_PENDING_INSTALL_URI).apply()
+                .putString(KEY_PENDING_INSTALL_URI, uri.toString())
+                .putBoolean(KEY_WAITING_FOR_INSTALL_PERMISSION, false)
+                .putBoolean(KEY_INSTALL_SESSION_PENDING, true)
+                .apply()
         } catch (error: Exception) {
             createdSessionId?.let { sessionId ->
                 try { context.packageManager.packageInstaller.abandonSession(sessionId) } catch (_: Exception) {}
             }
             android.util.Log.e("PeopleHubUpdater", "PackageInstaller staging/commit failed", error)
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_PENDING_INSTALL_URI, uri.toString()).apply()
-            showError(context, "Android couldn't start the in-app update session. The verified update is saved; try again.")
+                .putString(KEY_PENDING_INSTALL_URI, uri.toString())
+                .putBoolean(KEY_WAITING_FOR_INSTALL_PERMISSION, false)
+                .putBoolean(KEY_INSTALL_SESSION_PENDING, false)
+                .apply()
+            showError(context, "Android couldn't start the in-app update session. The verified update is saved; use Menu > Check for updates to retry.")
         }
     }
 
