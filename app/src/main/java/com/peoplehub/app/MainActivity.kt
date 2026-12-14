@@ -385,10 +385,28 @@ class MainActivity : Activity() {
         actions.addView(label("Share", 14, muted, true).apply {
             gravity = Gravity.CENTER
             background = selectableItemBackgroundBorderless()
-            setOnClickListener { Toast.makeText(this@MainActivity, "Post sharing will be added after the share-link service is implemented.", Toast.LENGTH_SHORT).show() }
+            setOnClickListener { sharePost(post) }
         }, LinearLayout.LayoutParams(0, dp(42), 1f))
         card.addView(actions)
         section(card, Color.WHITE, 8)
+    }
+
+    /**
+     * Opens Android's native Sharesheet. Share only the post text until PeopleHub
+     * has a canonical public post URL; never fabricate a deep link.
+     */
+    private fun sharePost(post: JSONObject) {
+        val body = post.optString("body").trim()
+        if (body.isBlank()) {
+            Toast.makeText(this, "This post has no text to share.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "A post on PeopleHub")
+            putExtra(Intent.EXTRA_TEXT, "$body\\n\\nShared from PeopleHub")
+        }
+        startActivity(Intent.createChooser(shareIntent, "Share post"))
     }
 
     private fun friends() {
