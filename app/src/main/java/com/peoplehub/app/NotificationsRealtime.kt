@@ -10,7 +10,10 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground notification stream.
- * Realtime row access is governed by Supabase authorization and RLS policies.
+ *
+ * This version uses the schema-wide Insert flow API supported by the current
+ * SDK signature. Supabase authorization/RLS remains responsible for access.
+ * Refreshing the notification list performs the user-specific query.
  */
 object NotificationsRealtime {
     fun start(profileId: String, scope: CoroutineScope, onChange: () -> Unit) {
@@ -20,9 +23,7 @@ object NotificationsRealtime {
             )
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(
                 schema = "public"
-            ) {
-                table = "notifications"
-            }
+            )
 
             inserts.onEach { onChange() }.launchIn(this)
             channel.subscribe()
