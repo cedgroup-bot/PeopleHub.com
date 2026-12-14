@@ -131,3 +131,10 @@ Deno.test("Page and Group destinations require valid UUIDs", () => {
     destinationId: "550e8400-e29b-41d4-a716-446655440000",
   });
 });
+
+Deno.test("profile posts reject a Page or Group destination id", () => {
+  assertEquals(validatePostDestination({
+    destination_type: "profile",
+    destination_id: "550e8400-e29b-41d4-a716-446655440000",
+  }).ok, false);
+});
