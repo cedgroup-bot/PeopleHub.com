@@ -81,3 +81,17 @@ export function validatePostDestination(input: Record<string, unknown>):
   }
   return { ok: true, destinationType: type, destinationId: id };
 }
+
+
+export function validateStory(input: Record<string, unknown>):
+  | { ok: true; body: string; visibility: "public" | "friends" }
+  | { ok: false; error: string } {
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (!body || body.length > 1000) return { ok: false, error: "Story text must be between 1 and 1000 characters." };
+  if (Object.prototype.hasOwnProperty.call(input, "visibility") && typeof input.visibility !== "string") {
+    return { ok: false, error: "Story visibility must be text." };
+  }
+  const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
+  if (visibility !== "public" && visibility !== "friends") return { ok: false, error: "Story visibility must be public or friends." };
+  return { ok: true, body, visibility };
+}
