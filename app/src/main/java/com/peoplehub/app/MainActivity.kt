@@ -2,6 +2,7 @@ package com.peoplehub.app
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -67,7 +68,45 @@ class MainActivity : Activity() {
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
+        handleIncomingIntent(intent)
         GitHubReleaseUpdater.check(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+        if (uri.scheme != "peoplehub" || uri.host != "post") return
+        val postId = uri.lastPathSegment ?: return
+        openSharedPost(postId)
+    }
+
+    private fun openSharedPost(postId: String) {
+        if (postId.isBlank()) return
+        activePost = null
+        open("Shared post")
+        Thread {
+            try {
+                val post = FeedRepository.readPost(postId)
+                runOnUiThread {
+                    activePost = post
+                    if (selected == "Shared post") render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    activePost = null
+                    if (selected == "Shared post") {
+                        page.removeAllViews()
+                        heading("Post unavailable", error.message ?: "This post may have been deleted or is private.")
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun header(): View = LinearLayout(this).apply {
@@ -193,6 +232,12 @@ class MainActivity : Activity() {
             "Channel" -> channels()
             "Profile" -> profile()
             "Menu" -> menu()
+            "Shared post" -> {
+                heading("Shared post", "A post shared from PeopleHub.")
+                activePost?.let { postCard(it) } ?: section(label("Loading shared post…", 14, muted).apply {
+                    setPadding(dp(16), dp(20), dp(16), dp(20))
+                }, Color.WHITE, 8)
+            }
             else -> simpleScreen(selected)
         }
         buildNav()
@@ -339,7 +384,7 @@ class MainActivity : Activity() {
         val author = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
-        names.addView(label("PeopleHub member", 15, ink, true))
+        names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · PeopleHub member" else "PeopleHub member", 15, ink, true))
         val audience = if (post.optString("visibility") == "public") "Public" else "Friends"
         val timestamp = post.optString("created_at").replace("T", " ").take(16)
         names.addView(label("$timestamp · $audience", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
@@ -391,6 +436,32 @@ class MainActivity : Activity() {
             background = selectableItemBackgroundBorderless()
             setOnClickListener { openComments(post) }
         }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions.addView(label("Repost", 14, muted, true).apply {
+            gravity = Gravity.CENTER
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener {
+                if (postId.isBlank()) {
+                    Toast.makeText(this@MainActivity, "This post is missing its identifier.", Toast.LENGTH_SHORT).show()
+                } else {
+                    isEnabled = false
+                    Thread {
+                        try {
+                            FeedRepository.repost(postId)
+                            runOnUiThread {
+                                Toast.makeText(this@MainActivity, "Post added to your profile.", Toast.LENGTH_SHORT).show()
+                                feedLoaded = false
+                                loadFeed()
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                isEnabled = true
+                                Toast.makeText(this@MainActivity, error.message ?: "Could not repost.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }.start()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
         actions.addView(label("Share", 14, muted, true).apply {
             gravity = Gravity.CENTER
             background = selectableItemBackgroundBorderless()
@@ -410,10 +481,16 @@ class MainActivity : Activity() {
             Toast.makeText(this, "This post has no text to share.", Toast.LENGTH_SHORT).show()
             return
         }
+        val postId = post.optString("id")
+        if (postId.isBlank()) {
+            Toast.makeText(this, "This post is missing its identifier.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val postLink = Uri.Builder().scheme("peoplehub").authority("post").appendPath(postId).build().toString()
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "A post on PeopleHub")
-            putExtra(Intent.EXTRA_TEXT, "$body\\n\\nShared from PeopleHub")
+            putExtra(Intent.EXTRA_TEXT, "$body\n\nOpen in PeopleHub: $postLink")
         }
         startActivity(Intent.createChooser(shareIntent, "Share post"))
     }
