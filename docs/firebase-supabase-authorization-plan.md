@@ -27,7 +27,7 @@ The profile-to-`auth.users` foreign key prevents using an independent Firebase i
 
 ## Implemented first gateway slice (not deployed)
 
-The `firebase-profile` function now accepts a strict JSON `action` after verifying the Firebase token and resolving the caller's profile:
+The `firebase-profile` function now accepts a strict JSON `action` after verifying the Firebase token and resolving the caller's profile. Comment and reaction actions are now implemented in the branch but remain un-deployed pending CI and security verification:
 - `profile_get` (default): retrieve or create the caller's profile.
 - `profile_update`: update only the caller's `display_name`, `bio`, or `username`, with input validation and duplicate-username handling.
 - `feed_read`: return public posts, the caller's own posts, and `friends`-visibility posts from accepted friends only. Deleted posts are excluded and the result is capped at 30.
