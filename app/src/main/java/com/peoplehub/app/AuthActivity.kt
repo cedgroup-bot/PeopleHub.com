@@ -30,6 +30,12 @@ class AuthActivity : Activity() {
     private lateinit var resendConfirmation: TextView
     private var isSignUp = false
 
+    override fun onResume() {
+        super.onResume()
+        // Resume a verified update if the user returns from Android's unknown-app installation settings.
+        GitHubReleaseUpdater.onHostResume(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (FirebaseAuthSession.hasSession(this)) {
