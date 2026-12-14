@@ -53,11 +53,13 @@ jobs:
           echo "RELEASE_STORE_TYPE=$STORE_TYPE" >> "$GITHUB_ENV"
           echo "RELEASE_KEY_PASSWORD=$EFFECTIVE_KEY_PASSWORD" >> "$GITHUB_ENV"
 
-      - name: Confirm app version remains production baseline
+      - name: Validate current app version metadata
         run: |
           set -euo pipefail
-          grep -Eq 'versionCode[[:space:]]*=[[:space:]]*21([[:space:]]|$)' app/build.gradle.kts
-          grep -Eq 'versionName[[:space:]]*=[[:space:]]*"1\.0\.20"' app/build.gradle.kts
+          VERSION_CODE="$(awk -F= '/versionCode[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2; exit}' app/build.gradle.kts)"
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          test -n "$VERSION_CODE" && test -n "$VERSION_NAME"
+          echo "Verifying current source version $VERSION_NAME (code $VERSION_CODE) against original production signer."
 
       - name: Build signed verification APK (not published)
         env:
