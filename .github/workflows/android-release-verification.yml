@@ -34,16 +34,23 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Verify resolved R8 dependency
+      - name: Resolve and verify R8 override
         run: |
           set -euo pipefail
-          gradle --no-daemon buildEnvironment | tee "$RUNNER_TEMP/build-environment.txt"
-          grep -E 'com\\.android\\.tools:r8:9\\.1\\.29([[:space:]]|$)' "$RUNNER_TEMP/build-environment.txt" || {
-            echo "::error::R8 9.1.29 was not found in the resolved buildscript classpath."
-            grep -E 'com\\.android\\.tools:r8:' "$RUNNER_TEMP/build-environment.txt" || true
+          # pluginManagement.buildscript dependencies are resolved while Gradle
+          # configures settings; the root project's buildEnvironment task does
+          # not report that separate settings/plugin classpath.
+          gradle --no-daemon help
+          R8_DIR="$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools/r8/9.1.29"
+          R8_JAR="$(find "$R8_DIR" -type f -name '*.jar' -print -quit 2>/dev/null || true)"
+          test -n "$R8_JAR" || {
+            echo "::error::R8 9.1.29 was not resolved from pluginManagement.buildscript."
+            find "$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools/r8" -type f -name '*.jar' -print 2>/dev/null || true
             exit 1
           }
-          echo "Confirmed resolved R8 version: 9.1.29"
+          echo "Resolved R8 override artifact: $R8_JAR"
+          jar tf "$R8_JAR" >/dev/null
+          echo "Confirmed R8 9.1.29 artifact is present and readable."
 
       - name: Decode and validate release keystore
         env:
