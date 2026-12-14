@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private var feedLoaded = false
     private var feedError: String? = null
     private var activePost: JSONObject? = null
+    private var activeConversationId: String? = null
     private var activeComments: List<JSONObject> = emptyList()
     private var commentsLoading = false
     private var commentsError: String? = null
@@ -854,6 +855,99 @@ class MainActivity : Activity() {
         }, Color.WHITE, 1)
     }
 
+    private fun messengerScreen() {
+        heading("Messenger", "Private conversations with your accepted PeopleHub friends.")
+        val search = EditText(this).apply { hint = "Find a friend by name or username"; setSingleLine(true) }
+        section(search, Color.WHITE, 8)
+        section(actionButton("Find friends to message") {
+            val query = search.text.toString().trim()
+            if (query.length < 2) Toast.makeText(this, "Enter at least two characters.", Toast.LENGTH_SHORT).show()
+            else Thread {
+                try {
+                    val people = FriendRepository.search(query)
+                    runOnUiThread {
+                        section(label("People", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
+                        if (people.isEmpty()) section(label("No matching members.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                        people.forEach { person ->
+                            val isFriend = person.optString("friendship_status") == "accepted"
+                            friendRow(person, if (isFriend) "Message" else "Add friend first") {
+                                if (!isFriend) Toast.makeText(this, "Messaging is available after the friend request is accepted.", Toast.LENGTH_LONG).show()
+                                else Thread {
+                                    try {
+                                        val conversation = MessagingRepository.createConversation(person.optString("id"))
+                                        runOnUiThread {
+                                            activeConversationId = conversation.optString("id")
+                                            open("Chat: " + person.optString("display_name", "PeopleHub member"))
+                                        }
+                                    } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not start chat.", Toast.LENGTH_LONG).show() } }
+                                }.start()
+                            }
+                        }
+                    }
+                } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Member search failed.", Toast.LENGTH_LONG).show() } }
+            }.start()
+        }, Color.WHITE, 1)
+        section(label("Your chats", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
+        Thread {
+            try {
+                val conversations = MessagingRepository.conversations()
+                runOnUiThread {
+                    if (conversations.isEmpty()) section(label("No conversations yet. Search for a friend above to start one.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    conversations.forEach { conversation ->
+                        val person = conversation.optJSONObject("other_profile")
+                        val name = person?.optString("display_name")?.takeIf { it.isNotBlank() } ?: "PeopleHub member"
+                        val last = conversation.optJSONObject("last_message")?.optString("body") ?: "Start a conversation"
+                        infoRow(name, last) {
+                            activeConversationId = conversation.optString("id")
+                            open("Chat: " + name)
+                        }
+                    }
+                }
+            } catch (e: Exception) { runOnUiThread { section(label(e.message ?: "Could not load conversations.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8) } }
+        }.start()
+    }
+
+    private fun chatScreen(title: String) {
+        heading(title.removePrefix("Chat: "), "Direct messages")
+        val conversationId = activeConversationId
+        if (conversationId.isNullOrBlank()) {
+            section(label("This chat has no conversation ID. Open it from Messenger.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+            section(actionButton("Back to Messenger") { open("Messenger") }, Color.WHITE, 1)
+            return
+        }
+        section(label("Loading messages…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+        val composer = EditText(this).apply { hint = "Write a message"; minLines = 2; gravity = Gravity.TOP }
+        Thread {
+            try {
+                val ownId = ProfileRepository.ensureCurrentProfile().optJSONObject("profile")?.optString("id").orEmpty()
+                val messages = MessagingRepository.messages(conversationId)
+                runOnUiThread {
+                    page.removeAllViews()
+                    heading(title.removePrefix("Chat: "), "Direct messages")
+                    messages.forEach { message ->
+                        val isMine = message.optString("sender_id") == ownId
+                        val bubble = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); setBackgroundColor(if (isMine) pale else Color.WHITE) }
+                        bubble.addView(label(if (isMine) "You" else title.removePrefix("Chat: "), 12, teal, true))
+                        bubble.addView(label(message.optString("body"), 15, ink).apply { setPadding(0, dp(4), 0, 0) })
+                        bubble.addView(label(message.optString("created_at").replace("T", " ").take(16), 11, muted).apply { setPadding(0, dp(4), 0, 0) })
+                        section(bubble, Color.WHITE, 6)
+                    }
+                    if (messages.isEmpty()) section(label("No messages yet. Say hello.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    section(composer, Color.WHITE, 8)
+                    section(actionButton("Send message") {
+                        val body = composer.text.toString().trim()
+                        if (body.isEmpty()) Toast.makeText(this, "Write a message first.", Toast.LENGTH_SHORT).show()
+                        else Thread {
+                            try { MessagingRepository.send(conversationId, body); runOnUiThread { Toast.makeText(this, "Message sent.", Toast.LENGTH_SHORT).show(); chatScreen(title) } }
+                            catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not send message.", Toast.LENGTH_LONG).show() } }
+                        }.start()
+                    }, Color.WHITE, 1)
+                    section(actionButton("Refresh messages") { chatScreen(title) }, Color.WHITE, 1)
+                }
+            } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not load messages.", Toast.LENGTH_LONG).show() } }
+        }.start()
+    }
+
     private fun simpleScreen(title: String) {
         heading(title, "Open and navigate PeopleHub features.")
         when {
@@ -869,16 +963,8 @@ class MainActivity : Activity() {
                 infoRow("Channels", "Discover videos and channels") { open("Channel") }
                 infoRow("Groups", "Explore communities") { open("Groups") }
             }
-            title == "Messenger" -> listOf("Alex Morgan", "Jamie Lee", "Taylor Cruz").forEach {
-                infoRow(it, "Open conversation") { open("Chat: " + it) }
-            }
-            title.startsWith("Chat: ") -> {
-                val field = EditText(this).apply { hint = "Write a message"; minLines = 2 }
-                section(field, Color.WHITE, 8)
-                section(actionButton("Send") {
-                    Toast.makeText(this, if (field.text.isBlank()) "Write a message first." else "Messaging backend is not connected yet.", Toast.LENGTH_LONG).show()
-                }, Color.WHITE, 1)
-            }
+            title == "Messenger" -> messengerScreen()
+            title.startsWith("Chat: ") -> chatScreen(title)
             title == "Create post" || title == "Create story" -> {
                 val field = EditText(this).apply {
                     hint = if (title == "Create post") "What's on your mind?" else "Add text to your story"
