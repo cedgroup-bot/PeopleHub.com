@@ -21,7 +21,8 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
         )
         val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
         val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-        val legacyStatus = intent.getIntExtra(PackageInstaller.EXTRA_LEGACY_STATUS, 0)
+        // Use the documented extra key string directly for SDK compatibility.
+        val legacyStatus = intent.getIntExtra(EXTRA_LEGACY_STATUS, 0)
 
         Log.i(TAG, "Install callback: status=$status, legacyStatus=$legacyStatus, sessionId=$sessionId, message=$statusMessage")
 
@@ -78,6 +79,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "PeopleHubInstaller"
+        private const val EXTRA_LEGACY_STATUS = "android.content.pm.extra.LEGACY_STATUS"
         const val ACTION_INSTALL_STATUS = "com.peoplehub.app.ACTION_INSTALL_STATUS"
     }
 }
