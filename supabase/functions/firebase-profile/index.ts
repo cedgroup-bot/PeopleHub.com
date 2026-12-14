@@ -196,14 +196,20 @@ Deno.serve(async (req: Request) => {
       }
       const sharesByPost = new Map((myShares ?? []).map((share) => [share.post_id, share]));
       for (const sharedPost of sharedPosts ?? []) {
-        if (!posts.has(sharedPost.id)) {
-          let canView = false;
-          try { canView = await canViewPost(admin, sharedPost, currentProfile.id); }
-          catch (error) { console.error("Repost visibility check failed", error); return json(500, { error: "Could not verify repost visibility." }); }
-          if (canView) {
-            const share = sharesByPost.get(sharedPost.id);
-            feed.push({ ...sharedPost, shared_by_you: true, share_caption: share?.caption ?? "" });
-          }
+        const share = sharesByPost.get(sharedPost.id);
+        if (posts.has(sharedPost.id)) {
+          posts.set(sharedPost.id, {
+            ...posts.get(sharedPost.id),
+            shared_by_you: true,
+            share_caption: share?.caption ?? "",
+          });
+          continue;
+        }
+        let canView = false;
+        try { canView = await canViewPost(admin, sharedPost, currentProfile.id); }
+        catch (error) { console.error("Repost visibility check failed", error); return json(500, { error: "Could not verify repost visibility." }); }
+        if (canView) {
+          feed.push({ ...sharedPost, shared_by_you: true, share_caption: share?.caption ?? "" });
         }
       }
     }
