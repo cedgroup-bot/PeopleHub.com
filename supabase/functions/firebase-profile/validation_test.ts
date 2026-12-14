@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { validateComment, validatePost, validateProfileUpdates, validateReaction } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
   assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
