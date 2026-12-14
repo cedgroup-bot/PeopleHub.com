@@ -36,7 +36,11 @@ class MainActivity : Activity() {
     private var feedPosts: List<JSONObject> = emptyList()
     private var feedLoading = false
     private var feedLoaded = false
-    private var feedError: String? = null\n    private var activePost: JSONObject? = null\n    private var activeComments: List<JSONObject> = emptyList()\n    private var commentsLoading = false\n    private var commentsError: String? = null
+    private var feedError: String? = null
+    private var activePost: JSONObject? = null
+    private var activeComments: List<JSONObject> = emptyList()
+    private var commentsLoading = false
+    private var commentsError: String? = null
 
     override fun onResume() {
         super.onResume()
@@ -142,7 +146,29 @@ class MainActivity : Activity() {
         } else super.onBackPressed()
     }
 
-    private fun openComments(post: JSONObject) {\n        activePost = post\n        activeComments = emptyList()\n        commentsError = null\n        commentsLoading = true\n        open("Comments")\n        loadComments(post)\n    }\n\n    private fun loadComments(post: JSONObject) {\n        val postId = post.optString("id")\n        if (postId.isBlank()) { commentsLoading = false; commentsError = "This post cannot be opened for comments."; render(); return }\n        Thread {\n            try {\n                val result = FeedRepository.readComments(postId)\n                runOnUiThread { activeComments = result; commentsLoading = false; commentsError = null; if (selected == "Comments") render() }\n            } catch (error: Exception) {\n                runOnUiThread { commentsLoading = false; commentsError = error.message ?: "Could not load comments."; if (selected == "Comments") render() }\n            }\n        }.start()\n    }\n\n    private fun actionButton(text: String, click: () -> Unit): View =
+    private fun openComments(post: JSONObject) {
+        activePost = post
+        activeComments = emptyList()
+        commentsError = null
+        commentsLoading = true
+        open("Comments")
+        loadComments(post)
+    }
+
+    private fun loadComments(post: JSONObject) {
+        val postId = post.optString("id")
+        if (postId.isBlank()) { commentsLoading = false; commentsError = "This post cannot be opened for comments."; render(); return }
+        Thread {
+            try {
+                val result = FeedRepository.readComments(postId)
+                runOnUiThread { activeComments = result; commentsLoading = false; commentsError = null; if (selected == "Comments") render() }
+            } catch (error: Exception) {
+                runOnUiThread { commentsLoading = false; commentsError = error.message ?: "Could not load comments."; if (selected == "Comments") render() }
+            }
+        }.start()
+    }
+
+    private fun actionButton(text: String, click: () -> Unit): View =
         smallButton(text).apply { setOnClickListener { click() } }
 
     private fun infoRow(title: String, subtitle: String, click: () -> Unit) {
