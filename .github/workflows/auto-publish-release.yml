@@ -15,10 +15,13 @@ concurrency:
 
 jobs:
   version-and-release:
+    # A production release is intentional only when the source commit message
+    # contains [release]. Ordinary debug builds must never consume version numbers.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
+      contains(github.event.workflow_run.head_commit.message, '[release]') &&
       !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):') &&
       !startsWith(github.event.workflow_run.head_commit.message, 'fix(updater):') &&
       !contains(github.event.workflow_run.head_commit.message, 'fix(updater):') &&
@@ -36,7 +39,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Increment production version
+      - name: Increment production version safely
         id: version
         shell: bash
         run: |
@@ -51,15 +54,20 @@ jobs:
           }
           NEXT_CODE=$((CODE + 1))
           NEXT_NAME="$MAJOR.$MINOR.$((PATCH + 1))"
+          NEXT_TAG="v$NEXT_NAME"
+          if git show-ref --verify --quiet "refs/tags/$NEXT_TAG"; then
+            echo "::error::Tag $NEXT_TAG already exists. Refusing to overwrite or reuse it."
+            exit 1
+          fi
           sed -i -E "s/^([[:space:]]*versionCode[[:space:]]*=[[:space:]]*)[0-9]+/\\1$NEXT_CODE/" "$FILE"
           sed -i -E "s/^([[:space:]]*versionName[[:space:]]*=[[:space:]]*)\"[^\"]+\"/\\1\"$NEXT_NAME\"/" "$FILE"
           grep -q "versionCode = $NEXT_CODE" "$FILE"
           grep -q "versionName = \"$NEXT_NAME\"" "$FILE"
           echo "version_code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$NEXT_NAME" >> "$GITHUB_OUTPUT"
-          echo "tag=v$NEXT_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Commit version and create release tag
+      - name: Commit version and create immutable release tag
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
@@ -68,13 +76,7 @@ jobs:
           git commit -m "chore(release): prepare $TAG [skip ci]"
           git push origin HEAD:main
           git tag "$TAG"
-          git push origin "$TAG"
+          git push origin "refs/tags/$TAG"
 
-      - name: Start signed release workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          gh workflow run android-release.yml --repo "$GITHUB_REPOSITORY" \
-            --ref main --field "tag=$TAG" --field "mandatory=false"
+      # The v* tag push starts Android Signed Release exactly once.
+      # Do not dispatch a second run: tag-triggered builds publish by default.
