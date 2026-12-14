@@ -109,3 +109,11 @@ jobs:
           test "$PACKAGE" = "com.peoplehub.app" || { echo "::error::Unexpected package: $PACKAGE"; exit 1; }
           echo "Signed release APK verified. Package: $PACKAGE"
           "$APKSIGNER" verify --print-certs "$APK"
+
+      - name: Upload verified APK for device installation testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: peoplehub-r8-9.1.29-verification-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 3
