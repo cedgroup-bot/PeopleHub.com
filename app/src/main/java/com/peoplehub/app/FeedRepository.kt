@@ -24,3 +24,24 @@ object FeedRepository {
             ?: throw IllegalStateException("PeopleHub did not return the published post.")
     }
 }
+
+    fun readComments(postId: String): List<JSONObject> {
+        val response = ProfileRepository.gateway("comment_read", JSONObject().put("post_id", postId))
+        val comments = response.optJSONArray("comments") ?: JSONArray()
+        return buildList(comments.length()) {
+            for (index in 0 until comments.length()) comments.optJSONObject(index)?.let(::add)
+        }
+    }
+
+    fun createComment(postId: String, body: String): JSONObject {
+        val payload = JSONObject().put("post_id", postId).put("body", body)
+        return ProfileRepository.gateway("comment_create", payload).optJSONObject("comment")
+            ?: throw IllegalStateException("PeopleHub did not return the published comment.")
+    }
+
+    fun toggleLike(postId: String): JSONObject {
+        return ProfileRepository.gateway(
+            "reaction_toggle",
+            JSONObject().put("post_id", postId).put("reaction", "like")
+        )
+    }
