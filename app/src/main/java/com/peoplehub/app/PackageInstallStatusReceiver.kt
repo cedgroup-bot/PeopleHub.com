@@ -72,6 +72,10 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE_BLOCKED -> {
+                // A blocked session is terminal. Preserve the verified APK URI for retry, but
+                // clear the pending-session flag so Menu > Check for updates can offer it again.
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_INSTALL_SESSION_PENDING, false).apply()
                 val blocker = blockingPackage?.let { " Blocking package: $it." }.orEmpty()
                 val detail = statusMessage.ifBlank {
                     "Android's package verifier or a device policy blocked the installation."
