@@ -24,6 +24,20 @@ object FeedRepository {
             ?: throw IllegalStateException("PeopleHub did not return the published post.")
     }
 
+    fun readPost(postId: String): JSONObject {
+        return ProfileRepository.gateway("post_read", JSONObject().put("post_id", postId))
+            .optJSONObject("post")
+            ?: throw IllegalStateException("This post is unavailable or you do not have permission to view it.")
+    }
+
+    fun repost(postId: String, caption: String = ""): Boolean {
+        val result = ProfileRepository.gateway(
+            "post_repost",
+            JSONObject().put("post_id", postId).put("caption", caption)
+        )
+        return result.optBoolean("reposted", false) || result.optBoolean("already_reposted", false)
+    }
+
     fun readComments(postId: String): List<JSONObject> {
         val response = ProfileRepository.gateway("comment_read", JSONObject().put("post_id", postId))
         val comments = response.optJSONArray("comments") ?: JSONArray()
