@@ -45,6 +45,11 @@ class MainActivity : Activity() {
     private val communityCache = mutableMapOf<String, List<JSONObject>>()
     private val communityLoading = mutableSetOf<String>()
     private val communityErrors = mutableMapOf<String, String>()
+    private var activeCommunity: JSONObject? = null
+    private var activeCommunityType: String? = null
+    private val communityFeedCache = mutableMapOf<String, List<JSONObject>>()
+    private val communityFeedLoading = mutableSetOf<String>()
+    private val communityFeedErrors = mutableMapOf<String, String>()
 
     override fun onResume() {
         super.onResume()
@@ -235,6 +240,7 @@ class MainActivity : Activity() {
             "Channel" -> channels()
             "Profile" -> profile()
             "Menu" -> menu()
+            "Page feed", "Group feed" -> communityDetailScreen()
             "Shared post" -> {
                 heading("Shared post", "A post shared from PeopleHub.")
                 activePost?.let { postCard(it) } ?: section(label("Loading shared post…", 14, muted).apply {
@@ -650,12 +656,62 @@ class MainActivity : Activity() {
                 val name = item.optString("name", if (isPages) "Page" else "Group")
                 val description = item.optString("description").ifBlank { if (isPages) "PeopleHub Page" else item.optString("privacy", "public").replaceFirstChar { it.uppercase() } + " Group" }
                 infoRow(name, description) {
-                    Toast.makeText(this, "$name is listed. Publishing and destination feeds are not connected yet.", Toast.LENGTH_LONG).show()
+                    activeCommunity = item
+                    activeCommunityType = if (isPages) "page" else "group"
+                    open(if (isPages) "Page feed" else "Group feed")
                 }
             }
         }
     }
 
+    private fun communityDetailScreen() {
+        val community = activeCommunity
+        val type = activeCommunityType
+        if (community == null || (type != "page" && type != "group")) {
+            heading("Community unavailable", "Return to Pages or Groups and select a community.")
+            return
+        }
+        val isPage = type == "page"
+        val name = community.optString("name", if (isPage) "Page" else "Group")
+        val id = community.optString("id")
+        val key = type + ":" + id
+        heading(name, community.optString("description").ifBlank { if (isPage) "PeopleHub Page feed" else "PeopleHub Group feed" })
+        section(actionButton("Write a post as " + name) { open("Create post") }, Color.WHITE, 8)
+        section(actionButton("Refresh feed") {
+            communityFeedCache.remove(key)
+            communityFeedErrors.remove(key)
+            render()
+        }, Color.WHITE, 1)
+        when {
+            communityFeedLoading.contains(key) -> section(label("Loading " + name + " posts…", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+            communityFeedErrors.containsKey(key) -> {
+                section(label(communityFeedErrors[key] ?: "Could not load this feed.", 14, muted).apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }, Color.WHITE, 8)
+                section(actionButton("Try again") { communityFeedCache.remove(key); communityFeedErrors.remove(key); render() }, Color.WHITE, 1)
+            }
+            communityFeedCache[key] == null -> {
+                section(label("Loading community posts…", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+                communityFeedLoading.add(key)
+                Thread {
+                    try {
+                        val posts = FeedRepository.readDestinationFeed(type, id)
+                        runOnUiThread {
+                            communityFeedCache[key] = posts
+                            communityFeedLoading.remove(key)
+                            if (selected == (if (isPage) "Page feed" else "Group feed")) render()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            communityFeedErrors[key] = error.message ?: "Could not load this community feed."
+                            communityFeedLoading.remove(key)
+                            if (selected == (if (isPage) "Page feed" else "Group feed")) render()
+                        }
+                    }
+                }.start()
+            }
+            communityFeedCache[key].isNullOrEmpty() -> section(label("No posts yet. Be the first to publish as " + name + ".", 14, muted).apply { setPadding(dp(16), dp(22), dp(16), dp(22)) }, Color.WHITE, 8)
+            else -> communityFeedCache[key]?.forEach { postCard(it) }
+        }
+    }
     private fun createCommunityScreen(title: String) {
         val isPage = title == "Create page"
         val kind = if (isPage) "Page" else "Group"
@@ -748,6 +804,13 @@ class MainActivity : Activity() {
                         (audienceButton as? Button)?.text = "Audience: " + visibility.replaceFirstChar { c -> c.uppercase() }
                     }
                     section(audienceButton, Color.WHITE, 1)
+                    val destinationType = activeCommunityType ?: "profile"
+                    val destinationId = activeCommunity?.optString("id")?.takeIf { destinationType != "profile" }
+                    if (destinationId != null) {
+                        section(label("Publishing as " + (activeCommunity?.optString("name") ?: "community"), 13, teal, true).apply {
+                            setPadding(dp(16), dp(8), dp(16), dp(8))
+                        }, Color.WHITE, 1)
+                    }
                     section(actionButton("Publish post") {
                         val body = field.text.toString().trim()
                         if (body.isEmpty()) {
@@ -755,12 +818,18 @@ class MainActivity : Activity() {
                         } else {
                             Thread {
                                 try {
-                                    val created = FeedRepository.createPost(body, visibility)
+                                    val created = FeedRepository.createPost(body, visibility, destinationType, destinationId)
                                     runOnUiThread {
-                                        feedPosts = listOf(created) + feedPosts.filterNot { it.optString("id") == created.optString("id") }
-                                        feedLoaded = true
-                                        feedError = null
-                                        selected = "Feed"
+                                        if (destinationType == "profile") {
+                                            feedPosts = listOf(created) + feedPosts.filterNot { it.optString("id") == created.optString("id") }
+                                            feedLoaded = true
+                                            feedError = null
+                                            selected = "Feed"
+                                        } else {
+                                            val key = destinationType + ":" + destinationId
+                                            communityFeedCache[key] = listOf(created) + (communityFeedCache[key] ?: emptyList())
+                                            selected = if (destinationType == "page") "Page feed" else "Group feed"
+                                        }
                                         render()
                                         Toast.makeText(this, "Your post was published.", Toast.LENGTH_SHORT).show()
                                     }
