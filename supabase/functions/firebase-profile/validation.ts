@@ -28,7 +28,7 @@ export function validatePost(input: Record<string, unknown>):
   | { ok: true; body: string; visibility: "public" | "friends" }
   | { ok: false; error: string } {
   const body = typeof input.body === "string" ? input.body.trim() : "";
-  const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
+  if (Object.prototype.hasOwnProperty.call(input, "visibility") && typeof input.visibility !== "string") {\n    return { ok: false, error: "Post visibility must be text." };\n  }\n  const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
   if (!body || body.length > 5000) {
     return { ok: false, error: "Post text must be between 1 and 5000 characters." };
   }
