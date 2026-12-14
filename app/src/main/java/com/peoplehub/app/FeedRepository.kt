@@ -23,7 +23,6 @@ object FeedRepository {
             .optJSONObject("post")
             ?: throw IllegalStateException("PeopleHub did not return the published post.")
     }
-}
 
     fun readComments(postId: String): List<JSONObject> {
         val response = ProfileRepository.gateway("comment_read", JSONObject().put("post_id", postId))
@@ -45,3 +44,4 @@ object FeedRepository {
             JSONObject().put("post_id", postId).put("reaction", "like")
         )
     }
+}
