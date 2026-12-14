@@ -8,6 +8,9 @@
         android:label="PeopleHub"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <receiver
+            android:name=".PackageInstallStatusReceiver"
+            android:exported="false" />
         <activity
             android:name=".AuthActivity"
             android:exported="false" />
