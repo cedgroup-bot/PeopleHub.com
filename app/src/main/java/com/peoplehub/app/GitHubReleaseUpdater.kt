@@ -24,6 +24,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /** GitHub Releases updater. Release notes must include versionCode: N and mandatory: true|false. */
 object GitHubReleaseUpdater {
@@ -35,6 +36,8 @@ object GitHubReleaseUpdater {
     private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
     private const val KEY_EXPECTED_SHA256 = "expected_apk_sha256"
     private val mainHandler = Handler(Looper.getMainLooper())
+    // Prevent duplicate dynamic receivers when check()/onResume() repeatedly reconcile one active download.
+    private val completionReceivers = ConcurrentHashMap<Long, BroadcastReceiver>()
 
     fun check(context: Context, force: Boolean = false) {
         recoverDownload(context)
@@ -217,18 +220,26 @@ object GitHubReleaseUpdater {
     }
 
     private fun registerCompletionReceiver(context: Context, manager: DownloadManager, id: Long) {
+        if (completionReceivers.containsKey(id)) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) != id) return
+                completionReceivers.remove(id, this)
                 try { context.unregisterReceiver(this) } catch (_: Exception) {}
                 completeDownload(context, manager, id)
             }
         }
+        if (completionReceivers.putIfAbsent(id, receiver) != null) return
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else {
-            @Suppress("DEPRECATION")
-            context.registerReceiver(receiver, filter)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else {
+                @Suppress("DEPRECATION")
+                context.registerReceiver(receiver, filter)
+            }
+        } catch (error: Exception) {
+            completionReceivers.remove(id, receiver)
+            throw error
         }
     }
 
@@ -326,6 +337,7 @@ object GitHubReleaseUpdater {
             return
         }
 
+        var createdSessionId: Int? = null
         try {
             val packageInstaller = context.packageManager.packageInstaller
             val params = android.content.pm.PackageInstaller.SessionParams(
@@ -341,6 +353,7 @@ object GitHubReleaseUpdater {
             if (size > 0L) params.setSize(size)
 
             val sessionId = packageInstaller.createSession(params)
+            createdSessionId = sessionId
             packageInstaller.openSession(sessionId).use { session ->
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     session.openWrite(APK_ASSET, 0, if (size > 0L) size else -1L).use { output ->
@@ -361,7 +374,11 @@ object GitHubReleaseUpdater {
             }
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .remove(KEY_PENDING_INSTALL_URI).apply()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            createdSessionId?.let { sessionId ->
+                try { context.packageManager.packageInstaller.abandonSession(sessionId) } catch (_: Exception) {}
+            }
+            android.util.Log.e("PeopleHubUpdater", "PackageInstaller staging/commit failed", error)
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_PENDING_INSTALL_URI, uri.toString()).apply()
             showError(context, "Android couldn't start the in-app update session. The verified update is saved; try again.")
