@@ -36,7 +36,8 @@ async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any,
   if (error) throw error;
   return (data ?? []).length > 0;
 }
-\nasync function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
+
+async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
   return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
 }
 
