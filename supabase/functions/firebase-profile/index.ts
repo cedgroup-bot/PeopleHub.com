@@ -181,7 +181,28 @@ Deno.serve(async (req: Request) => {
     const feed = [...posts.values()].sort((a, b) =>
       new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
     ).slice(0, 30);
-    return json(200, { posts: feed });
+    const feedIds = feed.map((post) => String(post.id));
+    const { data: reactionRows, error: reactionError } = feedIds.length
+      ? await admin.from("post_reactions").select("post_id,user_id,reaction").in("post_id", feedIds)
+      : { data: [], error: null };
+    if (reactionError) {
+      console.error("Reaction summary query failed", reactionError.code);
+      return json(500, { error: "Could not load your feed." });
+    }
+    const reactionCounts = new Map<string, Record<string, number>>();
+    const myReactions = new Map<string, string>();
+    for (const row of reactionRows ?? []) {
+      const counts = reactionCounts.get(row.post_id) ?? {};
+      counts[row.reaction] = (counts[row.reaction] ?? 0) + 1;
+      reactionCounts.set(row.post_id, counts);
+      if (row.user_id === currentProfile.id) myReactions.set(row.post_id, row.reaction);
+    }
+    const enrichedFeed = feed.map((post) => ({
+      ...post,
+      reaction_counts: reactionCounts.get(String(post.id)) ?? {},
+      my_reaction: myReactions.get(String(post.id)) ?? null,
+    }));
+    return json(200, { posts: enrichedFeed });
   }
 
 
