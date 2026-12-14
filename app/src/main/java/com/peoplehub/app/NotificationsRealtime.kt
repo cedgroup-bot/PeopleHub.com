@@ -17,10 +17,10 @@ object NotificationsRealtime {
                 table = "notifications"
                 filter = "user_id=eq.$profileId"
             }
+            channel.subscribe()
             inserts.collect {
                 onChange()
             }
-            channel.subscribe()
         }
     }
 }
