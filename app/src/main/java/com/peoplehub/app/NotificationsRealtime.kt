@@ -11,9 +11,9 @@ import kotlinx.coroutines.launch
 /**
  * Foreground notification stream.
  *
- * The Firebase ID token is supplied by SupabaseClientProvider. Database
- * authorization/RLS scopes changes to the authenticated profile; no client-side
- * PostgresChangeFilter setter is used because it is not public in supabase-kt 3.5.0.
+ * Supabase Realtime authorization is enforced by the database policies for the
+ * Firebase-authenticated profile. Keep the subscription scoped to the user's
+ * profile channel; no client-side filter builder is available in this SDK API.
  */
 object NotificationsRealtime {
     fun start(profileId: String, scope: CoroutineScope, onChange: () -> Unit) {
@@ -21,11 +21,12 @@ object NotificationsRealtime {
             val channel = SupabaseClientProvider.client.realtime.channel(
                 "peoplehub-notifications-$profileId"
             )
-            val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
-                table = "notifications"
-            }
+            val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(
+                schema = "public",
+                builder = { table = "notifications" }
+            )
 
-            // Collect before subscribing to avoid missing the first event.
+            // Start collection before subscribing to avoid missing the first event.
             inserts.onEach { onChange() }.launchIn(this)
             channel.subscribe()
         }
