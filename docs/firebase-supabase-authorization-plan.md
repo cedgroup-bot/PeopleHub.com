@@ -25,7 +25,17 @@ The social tables reference `profiles.id`:
 
 The profile-to-`auth.users` foreign key prevents using an independent Firebase identity UUID as the profile ID. The migration in this branch removes only that FK; it does not delete or rewrite existing profiles. The database already has a partial unique index on non-null `profiles.firebase_uid`, so the migration must not create a duplicate index.
 
-## Required next phase: social API gateway
+## Implemented first gateway slice (not deployed)
+
+The `firebase-profile` function now accepts a strict JSON `action` after verifying the Firebase token and resolving the caller's profile:
+- `profile_get` (default): retrieve or create the caller's profile.
+- `profile_update`: update only the caller's `display_name`, `bio`, or `username`, with input validation and duplicate-username handling.
+- `feed_read`: return public posts, the caller's own posts, and `friends`-visibility posts from accepted friends only. Deleted posts are excluded and the result is capped at 30.
+- `post_create`: create a post with `author_id` forced to the verified caller's profile; only `public` and `friends` visibility are accepted.
+
+The service-role client bypasses RLS, so the function implements these ownership and visibility checks explicitly. This is an initial slice, not a complete replacement for RLS. It has not been deployed, and the Android UI has not yet been wired to these three new actions. In particular, feed author enrichment, rate limiting, and automated authorization tests remain outstanding.
+
+## Required next phase: remaining social API gateway
 
 Before enabling social features against production data, implement an explicit allowlisted API. Every request must:
 1. Verify the Firebase ID token independently (never trust a UID supplied in the JSON body).
