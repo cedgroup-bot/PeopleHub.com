@@ -15,16 +15,13 @@ concurrency:
 
 jobs:
   version-and-release:
+    # Auto-bump and release each successful main push build. Exclude the
+    # bot's version-only commit to prevent a recursion loop.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
-      (contains(github.event.workflow_run.head_commit.message, '[release]') ||
-       contains(github.event.workflow_run.head_commit.message, '[publish-existing]')) &&
-      !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):') &&
-      !startsWith(github.event.workflow_run.head_commit.message, 'fix(updater):') &&
-      !contains(github.event.workflow_run.head_commit.message, 'fix(updater):') &&
-      !contains(github.event.workflow_run.head_commit.message, 'fix/updater-select-highest-version')
+      !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout latest main
