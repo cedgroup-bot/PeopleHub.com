@@ -580,6 +580,53 @@ Deno.serve(async (req: Request) => {
     return json(200, { post_id: postId, my_reaction: selected, counts });
   }
 
+  if (action === "story_create") {
+    const body = typeof input.body === "string" ? input.body.trim() : "";
+    const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
+    if (!body || body.length > 1000) return json(400, { error: "Story text must be between 1 and 1000 characters." });
+    if (visibility !== "public" && visibility !== "friends") return json(400, { error: "Story visibility must be public or friends." });
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const { data: story, error } = await admin.from("stories").insert({
+      author_id: currentProfile.id, body, visibility, expires_at: expiresAt,
+    }).select("id,author_id,body,visibility,created_at,expires_at").single();
+    if (error || !story) return json(500, { error: "Could not publish your Story." });
+    return json(201, { story });
+  }
+
+  if (action === "story_read") {
+    const { data: friendships, error: friendError } = await admin.from("friendships").select("requester_id,addressee_id")
+      .eq("status", "accepted").or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`).limit(500);
+    if (friendError) return json(500, { error: "Could not load Story friend access." });
+    const friendIds = [...new Set((friendships ?? []).map((f) => f.requester_id === currentProfile.id ? f.addressee_id : f.requester_id))];
+    const visibleIds = [...friendIds, currentProfile.id];
+    const { data: stories, error } = await admin.from("stories").select("id,author_id,body,visibility,created_at,expires_at")
+      .gt("expires_at", new Date().toISOString()).is("deleted_at", null)
+      .in("author_id", visibleIds).order("created_at", { ascending: true }).limit(100);
+    if (error) return json(500, { error: "Could not load active Stories." });
+    const filtered = (stories ?? []).filter((story) =>
+      story.author_id === currentProfile.id || story.visibility === "public" || (story.visibility === "friends" && friendIds.includes(story.author_id))
+    );
+    const result = [];
+    for (const story of filtered) {
+      const { data: author, error: authorError } = await admin.from("profiles")
+        .select("id,username,display_name,avatar_url").eq("id", story.author_id).maybeSingle();
+      if (authorError) return json(500, { error: "Could not load Story author." });
+      result.push({ ...story, author });
+    }
+    return json(200, { stories: result });
+  }
+
+  if (action === "story_delete") {
+    const storyId = typeof input.story_id === "string" ? input.story_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storyId)) return json(400, { error: "A valid story_id is required." });
+    const { data, error } = await admin.from("stories").update({ deleted_at: new Date().toISOString() })
+      .eq("id", storyId).eq("author_id", currentProfile.id).is("deleted_at", null).select("id").maybeSingle();
+    if (error) return json(500, { error: "Could not delete this Story." });
+    if (!data) return json(404, { error: "Story not found." });
+    return json(200, { deleted: true });
+  }
+
   if (action === "friend_search") {
     const query = typeof input.query === "string" ? input.query.trim().slice(0, 80) : "";
     if (query.length < 2) return json(400, { error: "Enter at least two characters to search." });
