@@ -57,7 +57,7 @@ object GitHubReleaseUpdater {
                     val release = releases.optJSONObject(index) ?: return@mapNotNull null
                     if (release.optBoolean("draft") || release.optBoolean("prerelease")) return@mapNotNull null
                     val releaseBody = release.optString("body", "")
-                    val code = Regex("(?im)^\\\\s*versionCode\\\\s*:\\\\s*(\\\\d+)\\\\s*$")
+                    val code = Regex("(?im)^\\s*versionCode\\s*:\\s*(\\d+)\\s*$")
                         .find(releaseBody)?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
                     val assets = release.optJSONArray("assets") ?: return@mapNotNull null
                     var assetUrl: String? = null
@@ -78,7 +78,7 @@ object GitHubReleaseUpdater {
                 val json = eligible.second
                 val apkUrl = eligible.third
                 val body = json.optString("body", "")
-                val mandatory = Regex("(?im)^\\\\s*mandatory\\\\s*:\\\\s*true\\\\s*$").containsMatchIn(body)
+                val mandatory = Regex("(?im)^\\s*mandatory\\s*:\\s*true\\s*$").containsMatchIn(body)
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 if (!force && !mandatory && prefs.getInt(KEY_DISMISSED, -1) == versionCode) return@Thread
                 if (prefs.getLong(KEY_DOWNLOAD_ID, -1L) != -1L) return@Thread
@@ -89,7 +89,7 @@ object GitHubReleaseUpdater {
                 (context as? Activity)?.runOnUiThread {
                     val activity = context as? Activity
                     if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
-                        showUpdate(activity, versionCode, title, notes, mandatory, url)
+                        showUpdate(activity, versionCode, title, notes, mandatory, apkUrl)
                     }
                 }
             } catch (_: Exception) {
