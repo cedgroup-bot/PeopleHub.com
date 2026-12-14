@@ -110,6 +110,47 @@ jobs:
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose "$APK"
 
+      - name: Compare signing certificate with production v1.0.20
+        env:
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
+          TARGET_REPO: cedgroup-bot/PeopleHub-Releases
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          BASELINE_DIR="$RUNNER_TEMP/peoplehub-v1.0.20"
+          mkdir -p "$BASELINE_DIR"
+          test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN; cannot verify production signing continuity."; exit 1; }
+
+          # The trusted production APK is the reference; never trust the candidate keystore alone.
+          gh release download v1.0.20 --repo "$TARGET_REPO" --pattern PeopleHub.apk --dir "$BASELINE_DIR"
+          BASELINE_APK="$BASELINE_DIR/PeopleHub.apk"
+          test -s "$BASELINE_APK" || { echo "::error::Production baseline v1.0.20/PeopleHub.apk is unavailable."; exit 1; }
+
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          test -n "$APKSIGNER" && test -n "$AAPT"
+          "$APKSIGNER" verify --verbose "$BASELINE_APK"
+          "$APKSIGNER" verify --verbose "$APK"
+
+          BASELINE_CERT="$("$APKSIGNER" verify --print-certs "$BASELINE_APK" | sed -nE 's/.*certificate SHA-256 digest: ([[:xdigit:]]+).*/\1/p' | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          CANDIDATE_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -nE 's/.*certificate SHA-256 digest: ([[:xdigit:]]+).*/\1/p' | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          test -n "$BASELINE_CERT" && test -n "$CANDIDATE_CERT" || { echo "::error::Could not extract APK signing certificate SHA-256."; exit 1; }
+          if [ "$BASELINE_CERT" != "$CANDIDATE_CERT" ]; then
+            echo "::error::Signing certificate mismatch against production v1.0.20. Release blocked."
+            echo "Baseline SHA-256: $BASELINE_CERT"
+            echo "Candidate SHA-256: $CANDIDATE_CERT"
+            exit 1
+          fi
+
+          BASELINE_PACKAGE="$("$AAPT" dump badging "$BASELINE_APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+          CANDIDATE_PACKAGE="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+          test "$BASELINE_PACKAGE" = "com.peoplehub.app"
+          test "$CANDIDATE_PACKAGE" = "$BASELINE_PACKAGE" || { echo "::error::APK package differs from production baseline."; exit 1; }
+
+          echo "Production signing certificate continuity verified against v1.0.20."
+          echo "Signer SHA-256: $CANDIDATE_CERT"
+          echo "Package continuity verified: $CANDIDATE_PACKAGE"
+
       # Do not upload the APK as a workflow artifact. GitHub Actions storage
       # quota can block artifact creation and prevent the real release publish
       # step from running. Publish the verified APK directly to PeopleHub-Releases.
