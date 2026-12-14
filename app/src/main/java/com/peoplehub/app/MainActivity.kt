@@ -42,6 +42,9 @@ class MainActivity : Activity() {
     private var activeComments: List<JSONObject> = emptyList()
     private var commentsLoading = false
     private var commentsError: String? = null
+    private val communityCache = mutableMapOf<String, List<JSONObject>>()
+    private val communityLoading = mutableSetOf<String>()
+    private val communityErrors = mutableMapOf<String, String>()
 
     override fun onResume() {
         super.onResume()
@@ -590,6 +593,121 @@ class MainActivity : Activity() {
         section(group, Color.WHITE, 8)
     }
 
+    private fun communityScreen(title: String) {
+        val isPages = title == "Pages"
+        val key = if (isPages) "Pages" else "Groups"
+        heading(key, if (isPages) "Create and manage your PeopleHub Pages." else "Create and manage your PeopleHub Groups.")
+        section(actionButton(if (isPages) "Create a Page" else "Create a Group") {
+            open(if (isPages) "Create page" else "Create group")
+        }, Color.WHITE, 8)
+        section(actionButton("Refresh $key") {
+            communityCache.remove(key)
+            communityErrors.remove(key)
+            render()
+        }, Color.WHITE, 1)
+        val cached = communityCache[key]
+        when {
+            communityLoading.contains(key) -> section(label("Loading your $key…", 14, muted).apply {
+                setPadding(dp(16), dp(20), dp(16), dp(20))
+            }, Color.WHITE, 8)
+            communityErrors.containsKey(key) -> {
+                section(label(communityErrors[key] ?: "Could not load $key.", 14, muted).apply {
+                    setPadding(dp(16), dp(16), dp(16), dp(8))
+                }, Color.WHITE, 8)
+                section(actionButton("Try again") {
+                    communityCache.remove(key)
+                    communityErrors.remove(key)
+                    render()
+                }, Color.WHITE, 1)
+            }
+            cached == null -> {
+                section(label("Your $key will appear here.", 14, muted).apply {
+                    setPadding(dp(16), dp(20), dp(16), dp(20))
+                }, Color.WHITE, 8)
+                communityLoading.add(key)
+                Thread {
+                    try {
+                        val result = if (isPages) CommunityRepository.myPages() else CommunityRepository.myGroups()
+                        runOnUiThread {
+                            communityCache[key] = result
+                            communityLoading.remove(key)
+                            render()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            communityErrors[key] = error.message ?: "Could not load $key."
+                            communityLoading.remove(key)
+                            render()
+                        }
+                    }
+                }.start()
+            }
+            cached.isEmpty() -> section(label("You have not joined or created any ${key.lowercase()} yet.", 14, muted).apply {
+                setPadding(dp(16), dp(20), dp(16), dp(20))
+            }, Color.WHITE, 8)
+            else -> cached.forEach { membership ->
+                val item = membership.optJSONObject(if (isPages) "page" else "group") ?: membership
+                val name = item.optString("name", if (isPages) "Page" else "Group")
+                val description = item.optString("description").ifBlank { if (isPages) "PeopleHub Page" else item.optString("privacy", "public").replaceFirstChar { it.uppercase() } + " Group" }
+                infoRow(name, description) {
+                    Toast.makeText(this, "$name is listed. Publishing and destination feeds are not connected yet.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun createCommunityScreen(title: String) {
+        val isPage = title == "Create page"
+        val kind = if (isPage) "Page" else "Group"
+        heading("Create a $kind", "Set up a $kind for your PeopleHub community.")
+        val name = EditText(this).apply {
+            hint = "$kind name"
+            setSingleLine(true)
+            maxLines = 1
+        }
+        val description = EditText(this).apply {
+            hint = "Description (optional)"
+            minLines = 3
+            gravity = Gravity.TOP
+        }
+        section(name, Color.WHITE, 8)
+        section(description, Color.WHITE, 1)
+        var privacy = "public"
+        if (!isPage) {
+            lateinit var privacyButton: View
+            privacyButton = actionButton("Group privacy: Public") {
+                privacy = if (privacy == "public") "private" else "public"
+                (privacyButton as? Button)?.text = "Group privacy: " + privacy.replaceFirstChar { it.uppercase() }
+            }
+            section(privacyButton, Color.WHITE, 1)
+        }
+        section(actionButton("Create $kind") {
+            val enteredName = name.text.toString().trim()
+            if (enteredName.isBlank()) {
+                Toast.makeText(this, "Enter a $kind name.", Toast.LENGTH_SHORT).show()
+            } else {
+                Thread {
+                    try {
+                        if (isPage) CommunityRepository.createPage(enteredName, description.text.toString().trim())
+                        else CommunityRepository.createGroup(enteredName, description.text.toString().trim(), privacy)
+                        runOnUiThread {
+                            val destination = if (isPage) "Pages" else "Groups"
+                            communityCache.remove(destination)
+                            communityErrors.remove(destination)
+                            selected = destination
+                            render()
+                            Toast.makeText(this, "$kind created.", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            Toast.makeText(this, error.message ?: "Could not create this $kind.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
+            }
+        }, Color.WHITE, 1)
+    }
+
     private fun simpleScreen(title: String) {
         heading(title, "Open and navigate PeopleHub features.")
         when {
@@ -699,14 +817,8 @@ class MainActivity : Activity() {
                     section(actionButton("Refresh comments") { commentsLoading = true; render(); loadComments(post) }, Color.WHITE, 1)
                 }
             }
-            title == "Pages" || title == "Groups" -> {
-                section(actionButton(if (title == "Pages") "Create a page" else "Create a group") {
-                    open(if (title == "Pages") "Create page" else "Create group")
-                }, Color.WHITE, 8)
-                infoRow("Discover " + title, "Explore public communities") {
-                    Toast.makeText(this, "Live " + title + " data is not connected yet.", Toast.LENGTH_LONG).show()
-                }
-            }
+            title == "Pages" || title == "Groups" -> communityScreen(title)
+            title == "Create page" || title == "Create group" -> createCommunityScreen(title)
             title == "Notifications" -> {
                 infoRow("You're all caught up", "New activity will appear here.") { }
                 section(actionButton("Mark all as read") {
