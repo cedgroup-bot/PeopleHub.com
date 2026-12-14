@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { validateComment, validatePost, validateProfileUpdates, validateReaction } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
@@ -14,7 +14,7 @@ const corsHeaders = {
   "Content-Type": "application/json",
 };
 const PROFILE_FIELDS = "id,username,display_name,bio,avatar_url,cover_url,firebase_uid";
-const POST_FIELDS = "id,author_id,body,visibility,created_at,updated_at";
+const POST_FIELDS = "id,author_id,body,visibility,page_id,group_id,created_at,updated_at";
 
 function json(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), { status, headers: corsHeaders });
@@ -202,8 +202,9 @@ Deno.serve(async (req: Request) => {
     const validation = validatePost(input);
     if (!validation.ok) return json(400, { error: validation.error });
     const { body, visibility } = validation;
-    const destinationType = input.destination_type === "page" || input.destination_type === "group" ? input.destination_type : "profile";
-    const destinationId = typeof input.destination_id === "string" ? input.destination_id : "";
+    const destination = validatePostDestination(input);
+    if (!destination.ok) return json(400, { error: destination.error });
+    const { destinationType, destinationId } = destination;
     const insert: Record<string, unknown> = { author_id: currentProfile.id, body, visibility, page_id: null, group_id: null };
     if (destinationType !== "profile") {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) {
