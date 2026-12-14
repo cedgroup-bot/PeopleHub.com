@@ -465,9 +465,10 @@ class MainActivity : Activity() {
                 section(field, Color.WHITE, 8)
                 if (title == "Create post") {
                     var visibility = "friends"
-                    val audienceButton = actionButton("Audience: Friends") {
+                    lateinit var audienceButton: View
+                    audienceButton = actionButton("Audience: Friends") {
                         visibility = if (visibility == "friends") "public" else "friends"
-                        (it as? Button)?.text = "Audience: " + visibility.replaceFirstChar { c -> c.uppercase() }
+                        (audienceButton as? Button)?.text = "Audience: " + visibility.replaceFirstChar { c -> c.uppercase() }
                     }
                     section(audienceButton, Color.WHITE, 1)
                     section(actionButton("Publish post") {
