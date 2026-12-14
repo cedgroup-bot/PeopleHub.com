@@ -197,10 +197,22 @@ Deno.serve(async (req: Request) => {
       reactionCounts.set(row.post_id, counts);
       if (row.user_id === currentProfile.id) myReactions.set(row.post_id, row.reaction);
     }
+    const { data: commentRows, error: commentCountError } = feedIds.length
+      ? await admin.from("post_comments").select("post_id").in("post_id", feedIds).is("deleted_at", null)
+      : { data: [], error: null };
+    if (commentCountError) {
+      console.error("Comment count query failed", commentCountError.code);
+      return json(500, { error: "Could not load your feed." });
+    }
+    const commentCounts = new Map<string, number>();
+    for (const row of commentRows ?? []) {
+      commentCounts.set(row.post_id, (commentCounts.get(row.post_id) ?? 0) + 1);
+    }
     const enrichedFeed = feed.map((post) => ({
       ...post,
       reaction_counts: reactionCounts.get(String(post.id)) ?? {},
       my_reaction: myReactions.get(String(post.id)) ?? null,
+      comment_count: commentCounts.get(String(post.id)) ?? 0,
     }));
     return json(200, { posts: enrichedFeed });
   }
