@@ -301,7 +301,23 @@ Deno.serve(async (req: Request) => {
     const { data: posts, error } = await admin.from("posts").select(POST_FIELDS)
       .eq(column, id).is("deleted_at", null).order("created_at", { ascending: false }).limit(50);
     if (error) return json(500, { error: "Could not load this destination feed." });
-    return json(200, { posts: posts ?? [] });
+
+    // Public destination feeds still respect each post author's audience.
+    // Private Group members can see posts shared inside their private Group.
+    let visiblePosts = posts ?? [];
+    if (isPage || (await admin.from("groups").select("privacy").eq("id", id).maybeSingle()).data?.privacy !== "private") {
+      const filtered: Record<string, unknown>[] = [];
+      for (const post of visiblePosts) {
+        try {
+          if (await canViewPost(admin, post, currentProfile.id)) filtered.push(post);
+        } catch (accessError) {
+          console.error("Destination post visibility check failed", accessError);
+          return json(500, { error: "Could not verify destination post visibility." });
+        }
+      }
+      visiblePosts = filtered;
+    }
+    return json(200, { posts: visiblePosts });
   }
 
   if (action === "feed_read") {
