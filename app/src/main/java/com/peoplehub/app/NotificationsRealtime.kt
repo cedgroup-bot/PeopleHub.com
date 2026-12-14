@@ -17,11 +17,13 @@ object NotificationsRealtime {
         scope.launch {
             val channel = SupabaseClientProvider.client.realtime.channel(
                 "peoplehub-notifications-$profileId"
-            ) {}
+            )
 
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "notifications"
-                filter = "user_id=eq.$profileId"
+                filter {
+                    eq("user_id", profileId)
+                }
             }
 
             inserts.onEach { onChange() }.launchIn(this)
