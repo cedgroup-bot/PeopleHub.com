@@ -6,8 +6,10 @@
         android:usesCleartextTraffic="false"
         android:allowBackup="false"
         android:label="PeopleHub"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/Theme.PeopleHub">
         <receiver
             android:name=".PackageInstallStatusReceiver"
             android:exported="false" />
@@ -16,7 +18,8 @@
             android:exported="false" />
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:theme="@style/Theme.PeopleHub.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
