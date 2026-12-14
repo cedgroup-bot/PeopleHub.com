@@ -36,7 +36,7 @@ class MainActivity : Activity() {
     private var feedPosts: List<JSONObject> = emptyList()
     private var feedLoading = false
     private var feedLoaded = false
-    private var feedError: String? = null
+    private var feedError: String? = null\n    private var activePost: JSONObject? = null\n    private var activeComments: List<JSONObject> = emptyList()\n    private var commentsLoading = false\n    private var commentsError: String? = null
 
     override fun onResume() {
         super.onResume()
@@ -142,7 +142,7 @@ class MainActivity : Activity() {
         } else super.onBackPressed()
     }
 
-    private fun actionButton(text: String, click: () -> Unit): View =
+    private fun openComments(post: JSONObject) {\n        activePost = post\n        activeComments = emptyList()\n        commentsError = null\n        commentsLoading = true\n        open("Comments")\n        loadComments(post)\n    }\n\n    private fun loadComments(post: JSONObject) {\n        val postId = post.optString("id")\n        if (postId.isBlank()) { commentsLoading = false; commentsError = "This post cannot be opened for comments."; render(); return }\n        Thread {\n            try {\n                val result = FeedRepository.readComments(postId)\n                runOnUiThread { activeComments = result; commentsLoading = false; commentsError = null; if (selected == "Comments") render() }\n            } catch (error: Exception) {\n                runOnUiThread { commentsLoading = false; commentsError = error.message ?: "Could not load comments."; if (selected == "Comments") render() }\n            }\n        }.start()\n    }\n\n    private fun actionButton(text: String, click: () -> Unit): View =
         smallButton(text).apply { setOnClickListener { click() } }
 
     private fun infoRow(title: String, subtitle: String, click: () -> Unit) {
@@ -325,15 +325,42 @@ class MainActivity : Activity() {
         })
         card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
-        listOf("Like", "Comment", "Share").forEach { text ->
-            actions.addView(label(text, 14, muted, true).apply {
-                gravity = Gravity.CENTER
-                background = selectableItemBackgroundBorderless()
-                setOnClickListener {
-                    Toast.makeText(this@MainActivity, "$text service is not connected yet.", Toast.LENGTH_SHORT).show()
+        val postId = post.optString("id")
+        val liked = post.optString("my_reaction") == "like"
+        val likeCount = post.optJSONObject("reaction_counts")?.optInt("like", 0) ?: 0
+        actions.addView(label(if (liked) "Liked · $likeCount" else if (likeCount > 0) "Like · $likeCount" else "Like", 14, if (liked) teal else muted, true).apply {
+            gravity = Gravity.CENTER
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener {
+                if (postId.isBlank()) {
+                    Toast.makeText(this@MainActivity, "This post is missing its identifier.", Toast.LENGTH_SHORT).show()
+                } else {
+                    isEnabled = false
+                    Thread {
+                        try {
+                            val result = FeedRepository.toggleLike(postId)
+                            runOnUiThread {
+                                post.put("my_reaction", result.optString("my_reaction").takeIf { it.isNotBlank() && it != "null" } ?: JSONObject.NULL)
+                                post.put("reaction_counts", result.optJSONObject("counts") ?: JSONObject())
+                                render()
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread { isEnabled = true; Toast.makeText(this@MainActivity, error.message ?: "Could not update reaction.", Toast.LENGTH_LONG).show() }
+                        }
+                    }.start()
                 }
-            }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        }
+            }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions.addView(label("Comment", 14, muted, true).apply {
+            gravity = Gravity.CENTER
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener { openComments(post) }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions.addView(label("Share", 14, muted, true).apply {
+            gravity = Gravity.CENTER
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener { Toast.makeText(this@MainActivity, "Post sharing will be added after the share-link service is implemented.", Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
         card.addView(actions)
         section(card, Color.WHITE, 8)
     }
@@ -504,11 +531,43 @@ class MainActivity : Activity() {
                 }
             }
             title == "Comments" -> {
-                val field = EditText(this).apply { hint = "Write a comment"; minLines = 2 }
-                section(field, Color.WHITE, 8)
-                section(actionButton("Post comment") {
-                    Toast.makeText(this, if (field.text.isBlank()) "Write a comment first." else "Comments backend is not connected yet.", Toast.LENGTH_LONG).show()
-                }, Color.WHITE, 1)
+                val post = activePost
+                if (post == null) {
+                    section(label("Choose a post before opening comments.", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+                } else {
+                    section(label(post.optString("body"), 15, ink).apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }, Color.WHITE, 8)
+                    when {
+                        commentsLoading -> section(label("Loading comments…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
+                        commentsError != null -> section(label(commentsError ?: "Could not load comments.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
+                        activeComments.isEmpty() -> section(label("No comments yet. Start the conversation.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
+                        else -> activeComments.forEach { comment ->
+                            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
+                            row.addView(label("PeopleHub member", 13, ink, true))
+                            row.addView(label(comment.optString("body"), 14, ink).apply { setPadding(0, dp(5), 0, 0) })
+                            row.addView(label(comment.optString("created_at").replace("T", " ").take(16), 11, muted).apply { setPadding(0, dp(4), 0, 0) })
+                            section(row, Color.WHITE, 1)
+                        }
+                    }
+                    val field = EditText(this).apply { hint = "Write a comment"; minLines = 2; gravity = Gravity.TOP }
+                    section(field, Color.WHITE, 8)
+                    section(actionButton("Post comment") {
+                        val body = field.text.toString().trim()
+                        if (body.isEmpty()) {
+                            Toast.makeText(this, "Write a comment first.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Thread {
+                                try {
+                                    FeedRepository.createComment(post.optString("id"), body)
+                                    val result = FeedRepository.readComments(post.optString("id"))
+                                    runOnUiThread { activeComments = result; commentsError = null; commentsLoading = false; render(); Toast.makeText(this, "Comment published.", Toast.LENGTH_SHORT).show() }
+                                } catch (error: Exception) {
+                                    runOnUiThread { Toast.makeText(this, error.message ?: "Could not publish comment.", Toast.LENGTH_LONG).show() }
+                                }
+                            }.start()
+                        }
+                    }, Color.WHITE, 1)
+                    section(actionButton("Refresh comments") { commentsLoading = true; render(); loadComments(post) }, Color.WHITE, 1)
+                }
             }
             title == "Pages" || title == "Groups" -> {
                 section(actionButton(if (title == "Pages") "Create a page" else "Create a group") {
