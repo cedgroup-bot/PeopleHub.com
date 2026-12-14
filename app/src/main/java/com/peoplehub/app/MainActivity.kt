@@ -51,7 +51,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!FirebaseAuthSession.hasSession(this)) {
-            startActivity(Intent(this, AuthActivity::class.java))
+            startActivity(Intent(this, AuthActivity::class.java).setData(intent.data))
             finish()
             return
         }
