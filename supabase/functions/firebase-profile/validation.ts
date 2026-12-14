@@ -59,3 +59,25 @@ export function validateReaction(input: Record<string, unknown>):
   }
   return { ok: true, reaction: reaction as typeof allowed[number] };
 }
+
+
+export function validatePostDestination(input: Record<string, unknown>):
+  | { ok: true; destinationType: "profile"; destinationId: null }
+  | { ok: true; destinationType: "page" | "group"; destinationId: string }
+  | { ok: false; error: string } {
+  const type = input.destination_type === undefined ? "profile" : input.destination_type;
+  if (type !== "profile" && type !== "page" && type !== "group") {
+    return { ok: false, error: "Destination type must be profile, page, or group." };
+  }
+  if (type === "profile") {
+    if (input.destination_id !== undefined && input.destination_id !== null && input.destination_id !== "") {
+      return { ok: false, error: "Profile posts must not include a destination_id." };
+    }
+    return { ok: true, destinationType: "profile", destinationId: null };
+  }
+  const id = typeof input.destination_id === "string" ? input.destination_id : "";
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+    return { ok: false, error: "A valid destination_id is required." };
+  }
+  return { ok: true, destinationType: type, destinationId: id };
+}
