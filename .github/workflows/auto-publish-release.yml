@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  version-and-release:
-    # Auto-bump and release each successful main push build. Exclude the
-    # bot's version-only commit to prevent a recursion loop.
+  tag-and-release:
+    # Release only the exact commit that successfully built on main, and only
+    # when its version was explicitly changed in source. Never auto-increment.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
@@ -24,76 +24,51 @@ jobs:
       !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):')
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout latest main
+      - name: Checkout successfully built commit
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-          token: ${{ github.token }}
+          token: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
 
-      - name: Configure Git identity
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Prepare version and tag
+      - name: Validate explicit version and tag
         id: version
-        env:
-          PUBLISH_EXISTING: ${{ contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }}
         shell: bash
         run: |
           set -euo pipefail
           FILE="app/build.gradle.kts"
           CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$FILE" | head -n1)"
           NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$FILE" | head -n1)"
-          test -n "$CODE" && test -n "$NAME"
-
-          if [ "$PUBLISH_EXISTING" = "true" ]; then
-            NEXT_CODE="$CODE"
-            NEXT_NAME="$NAME"
-            NEXT_TAG="v$NAME"
-            git show-ref --verify --quiet "refs/tags/$NEXT_TAG" || {
-              echo "::error::Requested existing tag $NEXT_TAG does not exist."
-              exit 1
-            }
-          else
-            IFS=. read -r MAJOR MINOR PATCH <<< "$NAME"
-            [[ "$MAJOR" =~ ^[0-9]+$ && "$MINOR" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]] || {
-              echo "::error::versionName must use MAJOR.MINOR.PATCH format"; exit 1;
-            }
-            NEXT_CODE=$((CODE + 1))
-            NEXT_NAME="$MAJOR.$MINOR.$((PATCH + 1))"
-            NEXT_TAG="v$NEXT_NAME"
-            if git show-ref --verify --quiet "refs/tags/$NEXT_TAG"; then
-              echo "::error::Tag $NEXT_TAG already exists. Refusing to overwrite or reuse it."
-              exit 1
-            fi
-            sed -i -E "s/^([[:space:]]*versionCode[[:space:]]*=[[:space:]]*)[0-9]+/\1$NEXT_CODE/" "$FILE"
-            sed -i -E "s/^([[:space:]]*versionName[[:space:]]*=[[:space:]]*)\"[^\"]+\"/\1\"$NEXT_NAME\"/" "$FILE"
-            grep -q "versionCode = $NEXT_CODE" "$FILE"
-            grep -q "versionName = \"$NEXT_NAME\"" "$FILE"
+          [[ "$CODE" =~ ^[0-9]+$ ]] && [[ "$NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::versionCode and MAJOR.MINOR.PATCH versionName must be explicitly set in app/build.gradle.kts."
+            exit 1
+          }
+          TAG="v$NAME"
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            echo "Version $NAME already has immutable tag $TAG. No version bump or release will be made."
+            echo "already_released=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          echo "already_released=false" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-          echo "version_code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
-          echo "version_name=$NEXT_NAME" >> "$GITHUB_OUTPUT"
-          echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Commit version and create immutable release tag
-        if: ${{ !contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }}
+      - name: Create immutable tag on successfully built commit
+        if: ${{ steps.version.outputs.already_released == 'false' }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
         run: |
           set -euo pipefail
-          git add app/build.gradle.kts
-          git commit -m "chore(release): prepare $TAG"
-          git push origin HEAD:main
-          git tag "$TAG"
+          test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN; tag creation must use a PAT so the release workflow can trigger."; exit 1; }
+          git tag "$TAG" "${{ github.event.workflow_run.head_sha }}"
           git push origin "refs/tags/$TAG"
 
       - name: Dispatch signed release workflow
-        if: ${{ !contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }}
+        if: ${{ steps.version.outputs.already_released == 'false' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
@@ -101,4 +76,3 @@ jobs:
             -f tag="$TAG" \
             -f mandatory=false \
             -f verification_only=false
-
