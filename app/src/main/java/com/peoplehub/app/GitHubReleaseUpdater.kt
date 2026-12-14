@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /** GitHub Releases updater. Release notes must include versionCode: N and mandatory: true|false. */
 object GitHubReleaseUpdater {
@@ -31,6 +32,7 @@ object GitHubReleaseUpdater {
     private const val KEY_DISMISSED = "dismissed_version"
     private const val KEY_DOWNLOAD_ID = "active_download_id"
     private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
+    private const val KEY_EXPECTED_SHA256 = "expected_apk_sha256"
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun check(context: Context, force: Boolean = false) {
@@ -65,16 +67,19 @@ object GitHubReleaseUpdater {
                         .find(releaseBody)?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
                     val assets = release.optJSONArray("assets") ?: return@mapNotNull null
                     var assetUrl: String? = null
+                    var assetSha256: String? = null
                     for (assetIndex in 0 until assets.length()) {
                         val asset = assets.optJSONObject(assetIndex) ?: continue
                         if (asset.optString("name") == APK_ASSET &&
                             asset.optLong("size", 0L) > 0L) {
                             assetUrl = asset.optString("browser_download_url")
+                            assetSha256 = asset.optString("digest").removePrefix("sha256:")
                             break
                         }
                     }
                     val safeUrl = assetUrl?.takeIf { it.startsWith("https://") } ?: return@mapNotNull null
-                    Triple(code, release, safeUrl)
+                    val safeDigest = assetSha256?.takeIf { it.matches(Regex("(?i)^[a-f0-9]{64}$")) } ?: return@mapNotNull null
+                    Triple(code, release, Pair(safeUrl, safeDigest.lowercase()))
                 }.filter { it.first.toLong() > installed }
                     .maxByOrNull { it.first }
                 if (eligible == null) {
@@ -84,7 +89,8 @@ object GitHubReleaseUpdater {
 
                 val versionCode = eligible.first
                 val json = eligible.second
-                val apkUrl = eligible.third
+                val apkUrl = eligible.third.first
+                val apkSha256 = eligible.third.second
                 val body = json.optString("body", "")
                 val mandatory = Regex("(?im)^\\s*mandatory\\s*:\\s*true\\s*$").containsMatchIn(body)
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -97,7 +103,7 @@ object GitHubReleaseUpdater {
                 (context as? Activity)?.runOnUiThread {
                     val activity = context as? Activity
                     if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
-                        showUpdate(activity, versionCode, title, notes, mandatory, apkUrl)
+                        showUpdate(activity, versionCode, title, notes, mandatory, apkUrl, apkSha256)
                     }
                 }
             } catch (_: Exception) {
@@ -115,7 +121,7 @@ object GitHubReleaseUpdater {
         }
     }
 
-    private fun showUpdate(activity: Activity, code: Int, title: String, notes: String, mandatory: Boolean, url: String) {
+    private fun showUpdate(activity: Activity, code: Int, title: String, notes: String, mandatory: Boolean, url: String, sha256: String) {
         val message = buildString {
             append("A new PeopleHub version is available: ").append(title)
             if (notes.isNotBlank()) append("\n\n").append(notes)
@@ -124,7 +130,7 @@ object GitHubReleaseUpdater {
         val builder = AlertDialog.Builder(activity)
             .setTitle(if (mandatory) "Required PeopleHub update" else "Update PeopleHub")
             .setMessage(message)
-            .setPositiveButton("Update now") { _, _ -> download(activity, url) }
+            .setPositiveButton("Update now") { _, _ -> download(activity, url, sha256) }
         if (mandatory) builder.setCancelable(false)
         else {
             builder.setNegativeButton("Remind me later", null)
@@ -136,7 +142,7 @@ object GitHubReleaseUpdater {
         builder.show()
     }
 
-    private fun download(context: Context, apkUrl: String) {
+    private fun download(context: Context, apkUrl: String, expectedSha256: String) {
         try {
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val request = DownloadManager.Request(Uri.parse(apkUrl))
@@ -149,7 +155,9 @@ object GitHubReleaseUpdater {
                 .setAllowedOverRoaming(false)
             val id = manager.enqueue(request)
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putLong(KEY_DOWNLOAD_ID, id).apply()
+                .putLong(KEY_DOWNLOAD_ID, id)
+                .putString(KEY_EXPECTED_SHA256, expectedSha256)
+                .apply()
             registerCompletionReceiver(context, manager, id)
             showDownloadProgress(context, manager, id)
         } catch (_: Exception) {
@@ -245,14 +253,47 @@ object GitHubReleaseUpdater {
     }
 
     private fun completeDownload(context: Context, manager: DownloadManager, id: Long) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val expectedSha256 = prefs.getString(KEY_EXPECTED_SHA256, null)
         val uri = manager.getUriForDownloadedFile(id)
         clearDownload(context)
-        if (uri == null) showError(context, "The downloaded APK could not be found. Please retry.")
-        else install(context, uri)
+        if (uri == null) {
+            showError(context, "The downloaded APK could not be found. Please retry.")
+            return
+        }
+        if (expectedSha256.isNullOrBlank()) {
+            manager.remove(id)
+            showError(context, "PeopleHub couldn't verify this update's integrity. Please try again later.")
+            return
+        }
+        try {
+            val actualSha256 = context.contentResolver.openInputStream(uri)?.use { input ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+                digest.digest().joinToString("") { "%02x".format(it) }
+            }
+            if (actualSha256 == null || !actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                manager.remove(id)
+                showError(context, "The downloaded update failed its security check and was deleted. Please try again.")
+                return
+            }
+            install(context, uri)
+        } catch (_: Exception) {
+            manager.remove(id)
+            showError(context, "PeopleHub couldn't verify the downloaded update. Please try again.")
+        }
     }
 
     private fun clearDownload(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_DOWNLOAD_ID).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_DOWNLOAD_ID)
+            .remove(KEY_EXPECTED_SHA256)
+            .apply()
     }
 
     /** Retry a previously downloaded APK after the user returns from Android install-permission settings. */
