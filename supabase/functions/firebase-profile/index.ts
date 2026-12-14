@@ -273,7 +273,7 @@ Deno.serve(async (req: Request) => {
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
     catch (accessError) { console.error("Repost access check failed", accessError); return json(500, { error: "Could not verify repost access." }); }
-    if (!allowed) return json(404, { error: "Post not found." });
+    if (!post || !allowed) return json(404, { error: "Post not found." });
     if (post.author_id === currentProfile.id) return json(400, { error: "You cannot repost your own post." });
     const { data: existing, error: existingError } = await admin.from("post_shares")
       .select("id").eq("post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
