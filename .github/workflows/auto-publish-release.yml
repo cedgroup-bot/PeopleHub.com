@@ -41,7 +41,7 @@ jobs:
       - name: Prepare version and tag
         id: version
         env:
-          PUBLISH_EXISTING: ${ contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }
+          PUBLISH_EXISTING: ${{ contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -81,9 +81,9 @@ jobs:
           echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Commit version and create immutable release tag
-        if: ${ !contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }
+        if: ${{ !contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }}
         env:
-          TAG: ${ steps.version.outputs.tag }
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           git add app/build.gradle.kts
@@ -94,8 +94,8 @@ jobs:
 
       - name: Start signed release workflow
         env:
-          GH_TOKEN: ${ github.token }
-          TAG: ${ steps.version.outputs.tag }
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           gh workflow run android-release.yml --repo "$GITHUB_REPOSITORY" \
