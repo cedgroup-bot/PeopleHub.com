@@ -21,10 +21,20 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
         )
         val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
         val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-        // Use the documented extra key string directly for SDK compatibility.
-        val legacyStatus = intent.getIntExtra(EXTRA_LEGACY_STATUS, 0)
+        val legacyStatus = intent.getIntExtra(EXTRA_LEGACY_STATUS, LEGACY_STATUS_UNKNOWN)
+        val blockingPackage = intent.getStringExtra(PackageInstaller.EXTRA_OTHER_PACKAGE_NAME)
+        // Added on newer Android releases. Read by key to remain compatible with older SDKs.
+        val verificationReason = intent.getIntExtra(
+            EXTRA_DEVELOPER_VERIFICATION_FAILURE_REASON,
+            VERIFICATION_REASON_NOT_REPORTED
+        )
 
-        Log.i(TAG, "Install callback: status=$status, legacyStatus=$legacyStatus, sessionId=$sessionId, message=$statusMessage")
+        Log.i(
+            TAG,
+            "Install callback: status=$status, legacyStatus=$legacyStatus, " +
+                "sessionId=$sessionId, blockingPackage=$blockingPackage, " +
+                "verificationReason=$verificationReason, message=$statusMessage"
+        )
 
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -56,18 +66,47 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
                 Toast.makeText(context, "PeopleHub update installed successfully.", Toast.LENGTH_LONG).show()
             }
 
-            PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                Log.w(TAG, "Installation was aborted or its session was closed; session=$sessionId, message=$statusMessage")
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> {
+                val blocker = blockingPackage?.let { " Blocking package: $it." }.orEmpty()
+                val detail = statusMessage.ifBlank {
+                    "Android's package verifier or a device policy blocked the installation."
+                }
+                Log.e(TAG, "Install blocked: session=$sessionId, blocker=$blockingPackage, detail=$detail")
                 Toast.makeText(
                     context,
-                    "Installation was cancelled or the session closed. Retry the update from PeopleHub. Details: $statusMessage",
+                    "Android blocked the PeopleHub installation.$blocker Details: $detail",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+
+            PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                val detail = when {
+                    verificationReason != VERIFICATION_REASON_NOT_REPORTED ->
+                        "Android developer verification failed (reason code $verificationReason)."
+                    legacyStatus == LEGACY_INSTALL_FAILED_VERIFICATION_FAILURE ->
+                        "Android's package verification rejected this installation."
+                    statusMessage.isNotBlank() -> statusMessage
+                    else -> "Android aborted the installation. This does not necessarily mean you cancelled it."
+                }
+                Log.w(
+                    TAG,
+                    "Install aborted: session=$sessionId, legacyStatus=$legacyStatus, " +
+                        "verificationReason=$verificationReason, detail=$detail"
+                )
+                Toast.makeText(
+                    context,
+                    "Android stopped the PeopleHub installation. $detail Check your device's app-install security prompt, then retry.",
                     Toast.LENGTH_LONG
                 ).show()
             }
 
             else -> {
                 val detail = statusMessage.ifBlank { "No installer detail was provided by Android." }
-                Log.e(TAG, "Install failed: status=$status, legacyStatus=$legacyStatus, session=$sessionId, detail=$detail")
+                Log.e(
+                    TAG,
+                    "Install failed: status=$status, legacyStatus=$legacyStatus, " +
+                        "session=$sessionId, blocker=$blockingPackage, detail=$detail"
+                )
                 Toast.makeText(
                     context,
                     "PeopleHub update failed (status $status, legacy $legacyStatus): $detail",
@@ -80,6 +119,11 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "PeopleHubInstaller"
         private const val EXTRA_LEGACY_STATUS = "android.content.pm.extra.LEGACY_STATUS"
+        private const val EXTRA_DEVELOPER_VERIFICATION_FAILURE_REASON =
+            "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON"
+        private const val LEGACY_STATUS_UNKNOWN = Int.MIN_VALUE
+        private const val LEGACY_INSTALL_FAILED_VERIFICATION_FAILURE = -22
+        private const val VERIFICATION_REASON_NOT_REPORTED = Int.MIN_VALUE
         const val ACTION_INSTALL_STATUS = "com.peoplehub.app.ACTION_INSTALL_STATUS"
     }
 }
