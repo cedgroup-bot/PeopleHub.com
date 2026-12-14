@@ -8,19 +8,23 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 /**
- * Foreground notification stream. Database RLS scopes delivery to the profile
- * belonging to the Firebase JWT; the explicit server filter reduces unrelated events.
+ * Foreground notification stream.
+ *
+ * The Firebase ID token is supplied by SupabaseClientProvider. Database
+ * authorization/RLS scopes changes to the authenticated profile; no client-side
+ * PostgresChangeFilter setter is used because it is not public in supabase-kt 3.5.0.
  */
 object NotificationsRealtime {
     fun start(profileId: String, scope: CoroutineScope, onChange: () -> Unit) {
         scope.launch {
-            val channel = SupabaseClientProvider.client.channel("peoplehub-notifications-$profileId")
+            val channel = SupabaseClientProvider.client.realtime.channel(
+                "peoplehub-notifications-$profileId"
+            )
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "notifications"
-                filter = "user_id=eq.$profileId"
             }
 
-            // Start collecting before subscribing so the first event cannot be missed.
+            // Collect before subscribing to avoid missing the first event.
             inserts.onEach { onChange() }.launchIn(this)
             channel.subscribe()
         }
