@@ -1,0 +1,17 @@
+<resources>
+    <style name="Theme.PeopleHub" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#1877F2</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowBackground">#FFFFFF</item>
+    </style>
+    <style name="Theme.PeopleHub.Splash" parent="Theme.PeopleHub">
+        <item name="android:windowBackground">@drawable/peoplehub_splash_background</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/peoplehub_logo</item>
+        <item name="android:postSplashScreenTheme">@style/Theme.PeopleHub</item>
+    </style>
+</resources>
