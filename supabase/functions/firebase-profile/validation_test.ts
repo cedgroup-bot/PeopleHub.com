@@ -1,0 +1,92 @@
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { validatePost, validateProfileUpdates } from "./validation.ts";
+
+Deno.test("profile updates accept only supported valid values", () => {
+  assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
+    ok: true,
+    updates: { display_name: "Alex", bio: "Hello" },
+  });
+});
+
+Deno.test("profile updates reject empty names", () => {
+  assertEquals(validateProfileUpdates({ display_name: "   " }).ok, false);
+});
+
+Deno.test("profile updates reject overlong bio", () => {
+  assertEquals(validateProfileUpdates({ bio: "x".repeat(161) }).ok, false);
+});
+
+Deno.test("profile updates reject unsafe usernames", () => {
+  assertEquals(validateProfileUpdates({ username: "name with spaces" }).ok, false);
+});
+
+Deno.test("profile updates reject unknown-only fields", () => {
+  assertEquals(validateProfileUpdates({ firebase_uid: "attacker" }).ok, false);
+});
+
+Deno.test("post validation trims text and defaults visibility to friends", () => {
+  assertEquals(validatePost({ body: "  Hello world  " }), {
+    ok: true,
+    body: "Hello world",
+    visibility: "friends",
+  });
+});
+
+Deno.test("post validation rejects blank and oversized content", () => {
+  assertEquals(validatePost({ body: " " }).ok, false);
+  assertEquals(validatePost({ body: "x".repeat(5001) }).ok, false);
+});
+
+Deno.test("post validation rejects unsupported visibility", () => {
+  assertEquals(validatePost({ body: "Hi", visibility: "private" }).ok, false);
+});
+
+Deno.test("post validation accepts public visibility", () => {
+  assertEquals(validatePost({ body: "Hi", visibility: "public" }), {
+    ok: true,
+    body: "Hi",
+    visibility: "public",
+  });
+});
+
+
+Deno.test("profile updates ignore caller-supplied identity and privilege fields", () => {
+  assertEquals(validateProfileUpdates({
+    display_name: "Casey",
+    firebase_uid: "someone-else",
+    id: "00000000-0000-0000-0000-000000000000",
+    role: "admin",
+  }), {
+    ok: true,
+    updates: { display_name: "Casey" },
+  });
+});
+
+Deno.test("profile updates reject non-string values", () => {
+  assertEquals(validateProfileUpdates({ bio: { text: "hello" } }).ok, false);
+});
+
+Deno.test("username accepts safe punctuation and enforces maximum length", () => {
+  assertEquals(validateProfileUpdates({ username: "casey.dev_01" }), {
+    ok: true,
+    updates: { username: "casey.dev_01" },
+  });
+  assertEquals(validateProfileUpdates({ username: "x".repeat(31) }).ok, false);
+});
+
+Deno.test("post creation never accepts caller-provided author identity", () => {
+  assertEquals(validatePost({
+    body: "A post",
+    visibility: "public",
+    author_id: "attacker-controlled-id",
+    firebase_uid: "attacker-controlled-uid",
+  }), {
+    ok: true,
+    body: "A post",
+    visibility: "public",
+  });
+});
+
+Deno.test("post visibility rejects non-string values", () => {
+  assertEquals(validatePost({ body: "A post", visibility: ["public"] }).ok, false);
+});
