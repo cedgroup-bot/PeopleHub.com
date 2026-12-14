@@ -97,7 +97,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          gh workflow run android-release.yml --repo cedgroup-bot/PeopleHub.com --ref main \
+          gh workflow run 451746680 --repo cedgroup-bot/PeopleHub.com --ref main \
             -f tag="$TAG" \
             -f mandatory=false \
             -f verification_only=false
