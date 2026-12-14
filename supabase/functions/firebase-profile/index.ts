@@ -580,5 +580,83 @@ Deno.serve(async (req: Request) => {
     return json(200, { post_id: postId, my_reaction: selected, counts });
   }
 
+  if (action === "friend_search") {
+    const query = typeof input.query === "string" ? input.query.trim().slice(0, 80) : "";
+    if (query.length < 2) return json(400, { error: "Enter at least two characters to search." });
+    const safeQuery = query.replace(/[,%_\\]/g, "");
+    if (safeQuery.length < 2) return json(400, { error: "Search text is not valid." });
+    const { data, error } = await admin.from("profiles").select("id,username,display_name,bio,avatar_url")
+      .neq("id", currentProfile.id).or(`display_name.ilike.%${safeQuery}%,username.ilike.%${safeQuery}%`)
+      .order("display_name", { ascending: true }).limit(30);
+    if (error) return json(500, { error: "Could not search PeopleHub members." });
+    const { data: relationships, error: relError } = await admin.from("friendships").select("id,requester_id,addressee_id,status")
+      .or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`);
+    if (relError) return json(500, { error: "Could not check existing friend relationships." });
+    const relByPerson = new Map((relationships ?? []).map((r) => [r.requester_id === currentProfile.id ? r.addressee_id : r.requester_id, r]));
+    return json(200, { people: (data ?? []).map((person) => {
+      const rel = relByPerson.get(person.id);
+      return { ...person, friendship_id: rel?.id ?? null, friendship_status: rel?.status ?? null,
+        request_direction: rel ? (rel.requester_id === currentProfile.id ? "outgoing" : "incoming") : null };
+    }) });
+  }
+  if (action === "friend_list") {
+    const { data: relationships, error } = await admin.from("friendships").select("id,requester_id,addressee_id,status,created_at")
+      .eq("status", "accepted").or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`)
+      .order("updated_at", { ascending: false }).limit(500);
+    if (error) return json(500, { error: "Could not load your friends." });
+    const ids = [...new Set((relationships ?? []).map((r) => r.requester_id === currentProfile.id ? r.addressee_id : r.requester_id))];
+    const { data: people, error: peopleError } = ids.length ? await admin.from("profiles").select("id,username,display_name,bio,avatar_url").in("id", ids) : { data: [], error: null };
+    if (peopleError) return json(500, { error: "Could not load friend profiles." });
+    const byId = new Map((people ?? []).map((p) => [p.id, p]));
+    return json(200, { friends: (relationships ?? []).map((r) => ({ friendship_id: r.id, profile: byId.get(r.requester_id === currentProfile.id ? r.addressee_id : r.requester_id) })).filter((r) => r.profile) });
+  }
+  if (action === "friend_requests") {
+    const { data: requests, error } = await admin.from("friendships").select("id,requester_id,created_at")
+      .eq("addressee_id", currentProfile.id).eq("status", "pending").order("created_at", { ascending: false }).limit(100);
+    if (error) return json(500, { error: "Could not load friend requests." });
+    const ids = (requests ?? []).map((r) => r.requester_id);
+    const { data: people, error: peopleError } = ids.length ? await admin.from("profiles").select("id,username,display_name,bio,avatar_url").in("id", ids) : { data: [], error: null };
+    if (peopleError) return json(500, { error: "Could not load request profiles." });
+    const byId = new Map((people ?? []).map((p) => [p.id, p]));
+    return json(200, { requests: (requests ?? []).map((r) => ({ request_id: r.id, profile: byId.get(r.requester_id) })).filter((r) => r.profile) });
+  }
+  if (action === "friend_request") {
+    const targetId = typeof input.profile_id === "string" ? input.profile_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetId)) return json(400, { error: "A valid profile_id is required." });
+    if (targetId === currentProfile.id) return json(400, { error: "You cannot add yourself." });
+    const { data: target, error: targetError } = await admin.from("profiles").select("id").eq("id", targetId).maybeSingle();
+    if (targetError) return json(500, { error: "Could not verify this member." });
+    if (!target) return json(404, { error: "Member not found." });
+    const { data: existing, error } = await admin.from("friendships").select("id,requester_id,addressee_id,status")
+      .or(`and(requester_id.eq.${currentProfile.id},addressee_id.eq.${targetId}),and(requester_id.eq.${targetId},addressee_id.eq.${currentProfile.id})`).maybeSingle();
+    if (error) return json(500, { error: "Could not check this friend relationship." });
+    if (existing?.status === "accepted") return json(409, { error: "You are already friends." });
+    if (existing?.status === "pending" && existing.addressee_id === currentProfile.id) {
+      const { data: accepted, error: ae } = await admin.from("friendships").update({ status: "accepted", updated_at: new Date().toISOString() }).eq("id", existing.id).eq("addressee_id", currentProfile.id).select("id").single();
+      if (ae || !accepted) return json(500, { error: "Could not accept the incoming request." });
+      return json(200, { accepted: true });
+    }
+    if (existing?.status === "pending") return json(409, { error: "A friend request is already pending." });
+    const { data: created, error: ce } = await admin.from("friendships").insert({ requester_id: currentProfile.id, addressee_id: targetId, status: "pending" }).select("id,status").single();
+    if (ce || !created) return json(500, { error: "Could not send the friend request." });
+    return json(201, { request: created });
+  }
+  if (action === "friend_accept") {
+    const requestId = typeof input.request_id === "string" ? input.request_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) return json(400, { error: "A valid request_id is required." });
+    const { data, error } = await admin.from("friendships").update({ status: "accepted", updated_at: new Date().toISOString() }).eq("id", requestId).eq("addressee_id", currentProfile.id).eq("status", "pending").select("id").maybeSingle();
+    if (error) return json(500, { error: "Could not accept this request." });
+    if (!data) return json(404, { error: "Friend request not found." });
+    return json(200, { accepted: true });
+  }
+  if (action === "friend_remove") {
+    const friendshipId = typeof input.friendship_id === "string" ? input.friendship_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(friendshipId)) return json(400, { error: "A valid friendship_id is required." });
+    const { data, error } = await admin.from("friendships").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", friendshipId)
+      .or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`).in("status", ["accepted", "pending"]).select("id").maybeSingle();
+    if (error) return json(500, { error: "Could not remove this friend relationship." });
+    if (!data) return json(404, { error: "Friend relationship not found." });
+    return json(200, { removed: true });
+  }
   return json(400, { error: "Unsupported action." });
 });
