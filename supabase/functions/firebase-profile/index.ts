@@ -637,6 +637,13 @@ Deno.serve(async (req: Request) => {
       return json(200, { accepted: true });
     }
     if (existing?.status === "pending") return json(409, { error: "A friend request is already pending." });
+    if (existing && (existing.status === "rejected" || existing.status === "cancelled")) {
+      const { data: reopened, error: reopenError } = await admin.from("friendships")
+        .update({ requester_id: currentProfile.id, addressee_id: targetId, status: "pending", updated_at: new Date().toISOString() })
+        .eq("id", existing.id).select("id,status").single();
+      if (reopenError || !reopened) return json(500, { error: "Could not reopen this friend request." });
+      return json(200, { request: reopened, reopened: true });
+    }
     const { data: created, error: ce } = await admin.from("friendships").insert({ requester_id: currentProfile.id, addressee_id: targetId, status: "pending" }).select("id,status").single();
     if (ce || !created) return json(500, { error: "Could not send the friend request." });
     return json(201, { request: created });
