@@ -29,7 +29,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-          token: ${{ github.token }}
+          token: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
 
       - name: Validate explicit version and tag
         id: version
@@ -58,15 +58,17 @@ jobs:
         if: ${{ steps.version.outputs.already_released == 'false' }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
         run: |
           set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN; tag creation must use a PAT so the release workflow can trigger."; exit 1; }
           git tag "$TAG" "${{ github.event.workflow_run.head_sha }}"
           git push origin "refs/tags/$TAG"
 
       - name: Dispatch signed release workflow
         if: ${{ steps.version.outputs.already_released == 'false' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
