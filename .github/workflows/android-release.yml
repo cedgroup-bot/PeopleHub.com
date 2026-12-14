@@ -15,6 +15,11 @@ on:
         required: true
         default: false
         type: boolean
+      verification_only:
+        description: "Build and verify against production v1.0.20 without publishing or replacing any release"
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -156,6 +161,7 @@ jobs:
       # step from running. Publish the verified APK directly to PeopleHub-Releases.
 
       - name: Publish APK and updater metadata
+        if: ${{ !inputs.verification_only }}
         env:
           GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
           TARGET_REPO: cedgroup-bot/PeopleHub-Releases
