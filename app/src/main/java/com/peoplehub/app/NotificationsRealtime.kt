@@ -15,7 +15,7 @@ object NotificationsRealtime {
             val channel = SupabaseClientProvider.client.channel("peoplehub-notifications-$profileId")
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "notifications"
-                filter = "user_id=eq.$profileId"
+                filter { eq("user_id", profileId) }
             }
             channel.subscribe()
             inserts.collect {
