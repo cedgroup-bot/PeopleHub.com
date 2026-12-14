@@ -17,6 +17,7 @@ import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private val teal = Color.rgb(24, 119, 242)
@@ -32,6 +33,10 @@ class MainActivity : Activity() {
     private val screenHistory = ArrayDeque<String>()
     private var channelFilter = "For you"
     private var profileTab = "Posts"
+    private var feedPosts: List<JSONObject> = emptyList()
+    private var feedLoading = false
+    private var feedLoaded = false
+    private var feedError: String? = null
 
     override fun onResume() {
         super.onResume()
@@ -184,7 +189,7 @@ class MainActivity : Activity() {
     }
 
     private fun feed() {
-        heading("Feed", "Your latest updates from friends and channels.")
+        heading("Feed", "Your latest updates from friends and the PeopleHub community.")
         val composer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
         composer.addView(circle(48), LinearLayout.LayoutParams(dp(48), dp(48)))
         val prompt = label("What's on your mind?", 16, muted)
@@ -194,7 +199,47 @@ class MainActivity : Activity() {
         prompt.setOnClickListener { open("Create post") }
         section(composer, Color.WHITE, 8)
         stories()
-        repeat(3) { postCard() }
+        section(actionButton("Refresh feed") {
+            feedLoaded = false
+            feedError = null
+            loadFeed()
+        }, Color.WHITE, 8)
+        when {
+            feedLoading -> section(label("Loading your feed…", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+            feedError != null -> {
+                section(label(feedError ?: "Could not load your feed.", 14, muted).apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }, Color.WHITE, 8)
+                section(actionButton("Try again") { feedLoaded = false; loadFeed() }, Color.WHITE, 1)
+            }
+            feedPosts.isEmpty() -> section(label("No posts yet. Be the first to share something.", 14, muted).apply {
+                setPadding(dp(16), dp(22), dp(16), dp(22))
+            }, Color.WHITE, 8)
+            else -> feedPosts.forEach { postCard(it) }
+        }
+        if (!feedLoaded && !feedLoading) loadFeed()
+    }
+
+    private fun loadFeed() {
+        if (feedLoading) return
+        feedLoading = true
+        feedError = null
+        Thread {
+            try {
+                val result = FeedRepository.readFeed()
+                runOnUiThread {
+                    feedPosts = result
+                    feedLoaded = true
+                    feedLoading = false
+                    render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    feedError = error.message ?: "Could not load your feed."
+                    feedLoaded = true
+                    feedLoading = false
+                    render()
+                }
+            }
+        }.start()
     }
 
     private fun stories() {
@@ -257,7 +302,7 @@ class MainActivity : Activity() {
         return tile
     }
 
-    private fun postCard() {
+    private fun postCard(post: JSONObject) {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(10))
@@ -267,28 +312,26 @@ class MainActivity : Activity() {
         author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
         names.addView(label("PeopleHub member", 15, ink, true))
-        names.addView(label("Just now · Public", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
+        val audience = if (post.optString("visibility") == "public") "Public" else "Friends"
+        val timestamp = post.optString("created_at").replace("T", " ").take(16)
+        names.addView(label("$timestamp · $audience", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
         author.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
-        author.addView(label("•••", 18, muted, true))
         card.addView(author)
-        card.addView(label("Sharing a moment with the PeopleHub community.", 15, ink).apply {
+        card.addView(label(post.optString("body"), 15, ink).apply {
             setPadding(0, dp(15), 0, dp(13))
             setLineSpacing(dp(2).toFloat(), 1f)
         })
-        card.addView(View(this).apply { background = rounded(Color.rgb(235, 238, 242), 12) },
-            LinearLayout.LayoutParams(-1, dp(205)))
-        val actions = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
-        }
+        card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
+        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
         listOf("Like", "Comment", "Share").forEach { text ->
             actions.addView(label(text, 14, muted, true).apply {
                 gravity = Gravity.CENTER
                 background = selectableItemBackgroundBorderless()
-                setOnClickListener { open(if (text == "Comment") "Comments" else text) }
+                setOnClickListener {
+                    Toast.makeText(this@MainActivity, "$text service is not connected yet.", Toast.LENGTH_SHORT).show()
+                }
             }, LinearLayout.LayoutParams(0, dp(42), 1f))
         }
-        card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
         card.addView(actions)
         section(card, Color.WHITE, 8)
     }
@@ -349,7 +392,7 @@ class MainActivity : Activity() {
             tabs.addView(label(t, 15, if (profileTab == t) teal else muted, true).apply { gravity = Gravity.CENTER; setOnClickListener { profileTab = t; render() } }, LinearLayout.LayoutParams(0, dp(42), 1f))
         }
         section(tabs, Color.WHITE, 8)
-        if (profileTab == "Posts") repeat(2) { postCard() } else section(label("$profileTab information will appear here.", 15, muted), Color.WHITE)
+        if (profileTab == "Posts") feedPosts.forEach { postCard(it) } else section(label("$profileTab information will appear here.", 15, muted), Color.WHITE)
     }
 
     private fun menu() {
@@ -420,9 +463,42 @@ class MainActivity : Activity() {
                     gravity = Gravity.TOP
                 }
                 section(field, Color.WHITE, 8)
-                section(actionButton(if (title == "Create post") "Publish post" else "Share story") {
-                    Toast.makeText(this, if (field.text.isBlank()) "Add some text first." else "Publishing requires the live PeopleHub data service.", Toast.LENGTH_LONG).show()
-                }, Color.WHITE, 1)
+                if (title == "Create post") {
+                    var visibility = "friends"
+                    val audienceButton = actionButton("Audience: Friends") {
+                        visibility = if (visibility == "friends") "public" else "friends"
+                        (it as? Button)?.text = "Audience: " + visibility.replaceFirstChar { c -> c.uppercase() }
+                    }
+                    section(audienceButton, Color.WHITE, 1)
+                    section(actionButton("Publish post") {
+                        val body = field.text.toString().trim()
+                        if (body.isEmpty()) {
+                            Toast.makeText(this, "Write something before publishing.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Thread {
+                                try {
+                                    val created = FeedRepository.createPost(body, visibility)
+                                    runOnUiThread {
+                                        feedPosts = listOf(created) + feedPosts.filterNot { it.optString("id") == created.optString("id") }
+                                        feedLoaded = true
+                                        feedError = null
+                                        selected = "Feed"
+                                        render()
+                                        Toast.makeText(this, "Your post was published.", Toast.LENGTH_SHORT).show()
+                                    }
+                                } catch (error: Exception) {
+                                    runOnUiThread {
+                                        Toast.makeText(this, error.message ?: "Could not publish your post.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }.start()
+                        }
+                    }, Color.WHITE, 1)
+                } else {
+                    section(actionButton("Share story") {
+                        Toast.makeText(this, "Story publishing is not connected yet.", Toast.LENGTH_LONG).show()
+                    }, Color.WHITE, 1)
+                }
             }
             title == "Comments" -> {
                 val field = EditText(this).apply { hint = "Write a comment"; minLines = 2 }
