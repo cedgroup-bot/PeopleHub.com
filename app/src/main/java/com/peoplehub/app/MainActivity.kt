@@ -435,7 +435,10 @@ class MainActivity : Activity() {
                     val outcome = runCatching { NotificationsRepository.markAllRead() }
                     runOnUiThread {
                         isEnabled = true
-                        if (outcome.isSuccess) loadNotifications() else showNotificationError(outcome.exceptionOrNull()?.message)
+                        if (outcome.isSuccess) {
+                            refreshUnreadNotificationsCount()
+                            loadNotifications()
+                        } else showNotificationError(outcome.exceptionOrNull()?.message)
                     }
                 }.start()
             }
@@ -470,8 +473,10 @@ class MainActivity : Activity() {
                         Thread {
                             val outcome = runCatching { NotificationsRepository.markAllRead() }
                             runOnUiThread {
-                                if (outcome.isSuccess) loadNotifications()
-                                else showNotificationError(outcome.exceptionOrNull()?.message)
+                                if (outcome.isSuccess) {
+                                    refreshUnreadNotificationsCount()
+                                    loadNotifications()
+                                } else showNotificationError(outcome.exceptionOrNull()?.message)
                             }
                         }.start()
                     }
@@ -515,7 +520,10 @@ class MainActivity : Activity() {
                     val result = runCatching { if (unread) NotificationsRepository.markRead(id) }
                     runOnUiThread {
                         if (result.isFailure) showNotificationError(result.exceptionOrNull()?.message)
-                        else loadNotifications()
+                        else {
+                            refreshUnreadNotificationsCount()
+                            loadNotifications()
+                        }
                     }
                 }.start()
             }
