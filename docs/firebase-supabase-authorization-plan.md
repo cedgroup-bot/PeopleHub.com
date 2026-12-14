@@ -33,7 +33,7 @@ The `firebase-profile` function now accepts a strict JSON `action` after verifyi
 - `feed_read`: return public posts, the caller's own posts, and `friends`-visibility posts from accepted friends only. Deleted posts are excluded and the result is capped at 30.
 - `post_create`: create a post with `author_id` forced to the verified caller's profile; only `public` and `friends` visibility are accepted.
 
-The service-role client bypasses RLS, so the function implements these ownership and visibility checks explicitly. This is an initial slice, not a complete replacement for RLS. It has not been deployed, and the Android UI has not yet been wired to these three new actions. In particular, feed author enrichment, rate limiting, and automated authorization tests remain outstanding.
+The service-role client bypasses RLS, so the function implements these ownership and visibility checks explicitly. This is an initial slice, not a complete replacement for RLS. It has not been deployed, and the Android UI has not yet been wired to these three new actions. Feed author enrichment and rate limiting remain outstanding. Pure input validators have dedicated Deno tests, and a GitHub Actions workflow now runs those tests plus Edge Function type-checking; end-to-end token and database authorization tests are still required.
 
 ## Required next phase: remaining social API gateway
 
