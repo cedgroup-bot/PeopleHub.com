@@ -178,9 +178,37 @@ Deno.serve(async (req: Request) => {
     for (const item of [...(publicResult.data ?? []), ...(ownResult.data ?? []), ...(friendResult.data ?? [])]) {
       posts.set(item.id, item);
     }
-    const feed = [...posts.values()].sort((a, b) =>
-      new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
-    ).slice(0, 30);
+    let feed = [...posts.values()];
+    const { data: myShares, error: shareReadError } = await admin.from("post_shares")
+      .select("post_id,caption,created_at").eq("user_id", currentProfile.id)
+      .order("created_at", { ascending: false }).limit(30);
+    if (shareReadError) {
+      console.error("Repost lookup failed", shareReadError.code);
+      return json(500, { error: "Could not load your feed." });
+    }
+    const sharedIds = [...new Set((myShares ?? []).map((share) => share.post_id))];
+    if (sharedIds.length) {
+      const { data: sharedPosts, error: sharedPostError } = await admin.from("posts")
+        .select(POST_FIELDS).in("id", sharedIds).is("deleted_at", null);
+      if (sharedPostError) {
+        console.error("Reposted post lookup failed", sharedPostError.code);
+        return json(500, { error: "Could not load your feed." });
+      }
+      const sharesByPost = new Map((myShares ?? []).map((share) => [share.post_id, share]));
+      for (const sharedPost of sharedPosts ?? []) {
+        if (!posts.has(sharedPost.id)) {
+          let canView = false;
+          try { canView = await canViewPost(admin, sharedPost, currentProfile.id); }
+          catch (error) { console.error("Repost visibility check failed", error); return json(500, { error: "Could not verify repost visibility." }); }
+          if (canView) {
+            const share = sharesByPost.get(sharedPost.id);
+            feed.push({ ...sharedPost, shared_by_you: true, share_caption: share?.caption ?? "" });
+          }
+        }
+      }
+    }
+    feed.sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime());
+    feed = feed.slice(0, 30);
     const feedIds = feed.map((post) => String(post.id));
     const { data: reactionRows, error: reactionError } = feedIds.length
       ? await admin.from("post_reactions").select("post_id,user_id,reaction").in("post_id", feedIds)
@@ -217,6 +245,49 @@ Deno.serve(async (req: Request) => {
     return json(200, { posts: enrichedFeed });
   }
 
+
+  if (action === "post_read") {
+    const postId = typeof input.post_id === "string" ? input.post_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(postId)) {
+      return json(400, { error: "A valid post_id is required." });
+    }
+    const { data: post, error } = await admin.from("posts")
+      .select(POST_FIELDS).eq("id", postId).is("deleted_at", null).maybeSingle();
+    if (error) return json(500, { error: "Could not load the post." });
+    let allowed = false;
+    try { allowed = await canViewPost(admin, post, currentProfile.id); }
+    catch (accessError) { console.error("Post access check failed", accessError); return json(500, { error: "Could not verify post access." }); }
+    if (!allowed) return json(404, { error: "Post not found." });
+    return json(200, { post });
+  }
+
+  if (action === "post_repost") {
+    const postId = typeof input.post_id === "string" ? input.post_id : "";
+    const caption = typeof input.caption === "string" ? input.caption.trim().slice(0, 500) : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(postId)) {
+      return json(400, { error: "A valid post_id is required." });
+    }
+    const { data: post, error: postError } = await admin.from("posts")
+      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+    if (postError) return json(500, { error: "Could not load the post." });
+    let allowed = false;
+    try { allowed = await canViewPost(admin, post, currentProfile.id); }
+    catch (accessError) { console.error("Repost access check failed", accessError); return json(500, { error: "Could not verify repost access." }); }
+    if (!allowed) return json(404, { error: "Post not found." });
+    if (post.author_id === currentProfile.id) return json(400, { error: "You cannot repost your own post." });
+    const { data: existing, error: existingError } = await admin.from("post_shares")
+      .select("id").eq("post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
+    if (existingError) return json(500, { error: "Could not check your repost." });
+    if (existing) return json(200, { reposted: false, already_reposted: true });
+    const { data: share, error } = await admin.from("post_shares")
+      .insert({ post_id: postId, user_id: currentProfile.id, caption })
+      .select("id,post_id,user_id,caption,created_at").single();
+    if (error || !share) {
+      console.error("Repost create failed", error?.code ?? "unknown");
+      return json(500, { error: "Could not repost this post." });
+    }
+    return json(201, { reposted: true, share });
+  }
 
   if (action === "comment_read" || action === "comment_create" || action === "comment_delete") {
     const postId = typeof input.post_id === "string" ? input.post_id : "";
