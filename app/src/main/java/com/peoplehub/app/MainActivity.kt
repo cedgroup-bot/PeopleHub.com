@@ -522,11 +522,32 @@ class MainActivity : Activity() {
     }
 
     private fun loadFriendScreen() {
+        page.removeAllViews()
+        heading("Friends", "Find people, manage requests, and connect.")
+        val searchField = EditText(this).apply { hint = "Search by name or username"; setSingleLine(true) }
+        section(searchField, Color.WHITE, 8)
+        section(actionButton("Search people") {
+            val query = searchField.text.toString().trim()
+            if (query.length < 2) Toast.makeText(this, "Enter at least two characters.", Toast.LENGTH_SHORT).show()
+            else runFriendSearch(query)
+        }, Color.WHITE, 1)
+        section(actionButton("Refresh friends and requests") { loadFriendScreen() }, Color.WHITE, 8)
+        section(label("Loading friends and requests…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
         Thread {
             try {
                 val requests = FriendRepository.incomingRequests()
                 val friends = FriendRepository.friends()
                 runOnUiThread {
+                    page.removeAllViews()
+                    heading("Friends", "Find people, manage requests, and connect.")
+                    val refreshedSearch = EditText(this).apply { hint = "Search by name or username"; setSingleLine(true) }
+                    section(refreshedSearch, Color.WHITE, 8)
+                    section(actionButton("Search people") {
+                        val query = refreshedSearch.text.toString().trim()
+                        if (query.length < 2) Toast.makeText(this, "Enter at least two characters.", Toast.LENGTH_SHORT).show()
+                        else runFriendSearch(query)
+                    }, Color.WHITE, 1)
+                    section(actionButton("Refresh friends and requests") { loadFriendScreen() }, Color.WHITE, 8)
                     section(label("Friend requests (" + requests.size + ")", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
                     requests.forEach { item ->
                         val person = item.optJSONObject("profile") ?: return@forEach
@@ -546,7 +567,12 @@ class MainActivity : Activity() {
                     if (requests.isEmpty() && friends.isEmpty()) section(label("No friends or pending requests yet. Search members above to connect.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
                 }
             } catch (error: Exception) {
-                runOnUiThread { section(label(error.message ?: "Could not load friends.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8) }
+                runOnUiThread {
+                    page.removeAllViews()
+                    heading("Friends", "Find people, manage requests, and connect.")
+                    section(label(error.message ?: "Could not load friends.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    section(actionButton("Try again") { loadFriendScreen() }, Color.WHITE, 1)
+                }
             }
         }.start()
     }
