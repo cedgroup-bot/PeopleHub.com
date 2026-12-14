@@ -40,6 +40,10 @@ class MainActivity : Activity() {
     private var feedError: String? = null
     private var activePost: JSONObject? = null
     private var activeConversationId: String? = null
+    private var activeStory: JSONObject? = null
+    private var storiesCache: List<JSONObject> = emptyList()
+    private var storiesLoading = false
+    private var storiesError: String? = null
     private var activeComments: List<JSONObject> = emptyList()
     private var commentsLoading = false
     private var commentsError: String? = null
@@ -242,6 +246,16 @@ class MainActivity : Activity() {
             "Profile" -> profile()
             "Menu" -> menu()
             "Page feed", "Group feed" -> communityDetailScreen()
+            "Story detail" -> {
+                val story = activeStory
+                heading(story?.optJSONObject("author")?.optString("display_name") ?: "PeopleHub Story", "Text Story · expires 24 hours after publishing")
+                if (story == null) section(label("This Story is no longer available.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                else {
+                    section(label(story.optString("body"), 18, ink).apply { setPadding(dp(18), dp(22), dp(18), dp(22)) }, Color.WHITE, 8)
+                    section(label("Expires: " + story.optString("expires_at").replace("T", " ").take(16), 12, muted).apply { setPadding(dp(16), dp(10), dp(16), dp(10)) }, Color.WHITE, 8)
+                }
+                section(actionButton("Back to Feed") { open("Feed") }, Color.WHITE, 1)
+            }
             "Shared post" -> {
                 heading("Shared post", "A post shared from PeopleHub.")
                 activePost?.let { postCard(it) } ?: section(label("Loading shared post…", 14, muted).apply {
@@ -343,16 +357,46 @@ class MainActivity : Activity() {
             clipToPadding = false
         }
         val tiles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tiles.addView(storyTile("Your story", true), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
-        listOf("Alex Morgan", "Jamie Lee", "Taylor Cruz", "Sam Rivera").forEach { name ->
-            tiles.addView(storyTile(name, false), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
+        tiles.addView(storyTile("Your story", true, null), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
+        val uniqueAuthors = storiesCache.mapNotNull { story -> story.optJSONObject("author")?.let { author -> author.optString("id") to author } }
+            .distinctBy { it.first }
+        uniqueAuthors.forEach { (_, author) ->
+            val name = author.optString("display_name").ifBlank { author.optString("username").ifBlank { "PeopleHub member" } }
+            val story = storiesCache.firstOrNull { it.optJSONObject("author")?.optString("id") == author.optString("id") }
+            tiles.addView(storyTile(name, false, story), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
         }
         strip.addView(tiles)
         block.addView(strip)
+        if (storiesLoading) block.addView(label("Loading active Stories…", 12, muted).apply { setPadding(0, dp(8), 0, 0) })
+        if (storiesError != null) block.addView(label(storiesError ?: "Stories unavailable", 12, muted).apply { setPadding(0, dp(8), 0, 0) })
         section(block, Color.WHITE, 8)
+        if (!storiesLoading && storiesCache.isEmpty() && storiesError == null) loadStories()
     }
 
-    private fun storyTile(name: String, ownStory: Boolean): View {
+    private fun loadStories() {
+        if (storiesLoading) return
+        storiesLoading = true
+        storiesError = null
+        Thread {
+            try {
+                val result = StoryRepository.activeStories()
+                runOnUiThread {
+                    storiesCache = result
+                    storiesLoading = false
+                    storiesError = null
+                    if (selected == "Feed") render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    storiesLoading = false
+                    storiesError = error.message ?: "Could not load active Stories."
+                    if (selected == "Feed") render()
+                }
+            }
+        }.start()
+    }
+
+    private fun storyTile(name: String, ownStory: Boolean, story: JSONObject?): View {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -360,7 +404,7 @@ class MainActivity : Activity() {
             background = rounded(if (ownStory) Color.rgb(245, 247, 250) else Color.rgb(238, 243, 250), 12)
             isClickable = true
             isFocusable = true
-            setOnClickListener { open(if (ownStory) "Create story" else "Story: $name") }
+            setOnClickListener { if (ownStory) open("Create story") else { activeStory = story; open("Story detail") } }
         }
         val ring = LinearLayout(this).apply {
             gravity = Gravity.CENTER
@@ -1018,8 +1062,35 @@ class MainActivity : Activity() {
                         }
                     }, Color.WHITE, 1)
                 } else {
+                    var storyVisibility = "friends"
+                    lateinit var storyAudience: View
+                    storyAudience = actionButton("Audience: Friends") {
+                        storyVisibility = if (storyVisibility == "friends") "public" else "friends"
+                        (storyAudience as? Button)?.text = "Audience: " + storyVisibility.replaceFirstChar { it.uppercase() }
+                    }
+                    section(storyAudience, Color.WHITE, 1)
+                    section(label("Text Stories are visible to your selected audience and expire after 24 hours.", 12, muted).apply {
+                        setPadding(dp(16), dp(8), dp(16), dp(8))
+                    }, Color.WHITE, 1)
                     section(actionButton("Share story") {
-                        Toast.makeText(this, "Story publishing is not connected yet.", Toast.LENGTH_LONG).show()
+                        val body = field.text.toString().trim()
+                        if (body.isEmpty()) Toast.makeText(this, "Add text to your Story first.", Toast.LENGTH_SHORT).show()
+                        else Thread {
+                            try {
+                                StoryRepository.publish(body, storyVisibility)
+                                val refreshed = StoryRepository.activeStories()
+                                runOnUiThread {
+                                    storiesCache = refreshed
+                                    storiesError = null
+                                    storiesLoading = false
+                                    selected = "Feed"
+                                    render()
+                                    Toast.makeText(this, "Story shared. It expires in 24 hours.", Toast.LENGTH_LONG).show()
+                                }
+                            } catch (error: Exception) {
+                                runOnUiThread { Toast.makeText(this, error.message ?: "Could not share Story.", Toast.LENGTH_LONG).show() }
+                            }
+                        }.start()
                     }, Color.WHITE, 1)
                 }
             }
