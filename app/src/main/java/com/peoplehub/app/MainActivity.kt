@@ -17,6 +17,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 class MainActivity : Activity() {
     private val teal = Color.rgb(24, 119, 242)
@@ -33,11 +37,14 @@ class MainActivity : Activity() {
     private var profileTab = "Posts"
     private var unreadNotificationsCount = 0
     private var notificationsMenuLabel: TextView? = null
+    private val realtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var notificationsRealtimeStarted = false
 
     override fun onResume() {
         super.onResume()
         GitHubReleaseUpdater.onHostResume(this)
         refreshUnreadNotificationsCount()
+        startNotificationsRealtime()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -363,6 +370,32 @@ class MainActivity : Activity() {
     }
 
 
+
+    private fun startNotificationsRealtime() {
+        if (notificationsRealtimeStarted || !FirebaseAuthSession.hasSession(this)) return
+        notificationsRealtimeStarted = true
+        Thread {
+            val profileResult = runCatching { ProfileRepository.ensureCurrentProfile().getString("id") }
+            runOnUiThread {
+                val profileId = profileResult.getOrNull()
+                if (profileId.isNullOrBlank() || isFinishing || isDestroyed) {
+                    notificationsRealtimeStarted = false
+                    return@runOnUiThread
+                }
+                NotificationsRealtime.start(profileId, realtimeScope) {
+                    runOnUiThread {
+                        refreshUnreadNotificationsCount()
+                        if (selected == "Notifications") loadNotifications()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    override fun onDestroy() {
+        realtimeScope.cancel()
+        super.onDestroy()
+    }
 
     private fun refreshUnreadNotificationsCount() {
         if (!FirebaseAuthSession.hasSession(this)) return
