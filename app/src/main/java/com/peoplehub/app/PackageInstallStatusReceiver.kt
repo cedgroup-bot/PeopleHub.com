@@ -62,6 +62,11 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .remove(KEY_PENDING_INSTALL_URI)
+                    .putBoolean(KEY_INSTALL_SESSION_PENDING, false)
+                    .putBoolean(KEY_WAITING_FOR_INSTALL_PERMISSION, false)
+                    .apply()
                 Log.i(TAG, "PeopleHub update succeeded for session $sessionId")
                 Toast.makeText(context, "PeopleHub update installed successfully.", Toast.LENGTH_LONG).show()
             }
@@ -80,6 +85,8 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_INSTALL_SESSION_PENDING, false).apply()
                 val detail = when {
                     verificationReason != VERIFICATION_REASON_NOT_REPORTED ->
                         "Android developer verification failed (reason code $verificationReason)."
@@ -101,6 +108,8 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
             }
 
             else -> {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_INSTALL_SESSION_PENDING, false).apply()
                 val detail = statusMessage.ifBlank { "No installer detail was provided by Android." }
                 Log.e(
                     TAG,
@@ -118,6 +127,10 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "PeopleHubInstaller"
+        private const val PREFS = "peoplehub_update_prefs"
+        private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
+        private const val KEY_INSTALL_SESSION_PENDING = "install_session_pending"
+        private const val KEY_WAITING_FOR_INSTALL_PERMISSION = "waiting_for_install_permission"
         private const val EXTRA_LEGACY_STATUS = "android.content.pm.extra.LEGACY_STATUS"
         private const val EXTRA_DEVELOPER_VERIFICATION_FAILURE_REASON =
             "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON"
