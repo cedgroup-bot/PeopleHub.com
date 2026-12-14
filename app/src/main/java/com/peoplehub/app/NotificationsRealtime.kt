@@ -10,10 +10,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground notification stream.
- *
- * Supabase Realtime authorization is enforced by the database policies for the
- * Firebase-authenticated profile. Keep the subscription scoped to the user's
- * profile channel; no client-side filter builder is available in this SDK API.
+ * Realtime row access is governed by Supabase authorization and RLS policies.
  */
 object NotificationsRealtime {
     fun start(profileId: String, scope: CoroutineScope, onChange: () -> Unit) {
@@ -22,11 +19,11 @@ object NotificationsRealtime {
                 "peoplehub-notifications-$profileId"
             )
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(
-                schema = "public",
-                builder = { table = "notifications" }
-            )
+                schema = "public"
+            ) {
+                table = "notifications"
+            }
 
-            // Start collection before subscribing to avoid missing the first event.
             inserts.onEach { onChange() }.launchIn(this)
             channel.subscribe()
         }
