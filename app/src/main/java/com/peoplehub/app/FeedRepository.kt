@@ -15,13 +15,30 @@ object FeedRepository {
         }
     }
 
-    fun createPost(body: String, visibility: String = "friends"): JSONObject {
+    fun createPost(
+        body: String,
+        visibility: String = "friends",
+        destinationType: String = "profile",
+        destinationId: String? = null
+    ): JSONObject {
         val payload = JSONObject()
             .put("body", body)
             .put("visibility", visibility)
+            .put("destination_type", destinationType)
+        if (!destinationId.isNullOrBlank()) payload.put("destination_id", destinationId)
         return ProfileRepository.gateway("post_create", payload)
             .optJSONObject("post")
             ?: throw IllegalStateException("PeopleHub did not return the published post.")
+    }
+
+    fun readDestinationFeed(destinationType: String, destinationId: String): List<JSONObject> {
+        require(destinationType == "page" || destinationType == "group") { "Invalid destination type." }
+        val action = if (destinationType == "page") "page_feed_read" else "group_feed_read"
+        val response = ProfileRepository.gateway(action, JSONObject().put("destination_id", destinationId))
+        val posts = response.optJSONArray("posts") ?: JSONArray()
+        return buildList(posts.length()) {
+            for (index in 0 until posts.length()) posts.optJSONObject(index)?.let(::add)
+        }
     }
 
     fun readPost(postId: String): JSONObject {
