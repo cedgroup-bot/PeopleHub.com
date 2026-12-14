@@ -134,6 +134,70 @@ Deno.serve(async (req: Request) => {
     return json(200, { profile: updated });
   }
 
+  if (action === "page_create" || action === "group_create") {
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    const description = typeof input.description === "string" ? input.description.trim() : "";
+    if (name.length < 2 || name.length > 80) return json(400, { error: "Name must be between 2 and 80 characters." });
+    if (description.length > 500) return json(400, { error: "Description must be 500 characters or fewer." });
+    if (action === "page_create") {
+      const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 42);
+      const slug = `${slugBase || "page"}-${crypto.randomUUID().slice(0, 8)}`;
+      const { data: page, error } = await admin.from("pages")
+        .insert({ owner_id: currentProfile.id, name, slug, description })
+        .select("id,owner_id,name,slug,description,created_at").single();
+      if (error || !page) return json(500, { error: "Could not create this Page." });
+      const { error: memberError } = await admin.from("page_members")
+        .insert({ page_id: page.id, user_id: currentProfile.id, role: "owner" });
+      if (memberError) {
+        await admin.from("pages").delete().eq("id", page.id);
+        return json(500, { error: "Could not finish Page ownership setup." });
+      }
+      return json(201, { page });
+    }
+    const privacy = input.privacy === "private" ? "private" : "public";
+    const { data: group, error } = await admin.from("groups")
+      .insert({ owner_id: currentProfile.id, name, description, privacy })
+      .select("id,owner_id,name,description,privacy,created_at").single();
+    if (error || !group) return json(500, { error: "Could not create this Group." });
+    const { error: memberError } = await admin.from("group_members")
+      .insert({ group_id: group.id, user_id: currentProfile.id, role: "owner", status: "active" });
+    if (memberError) {
+      await admin.from("groups").delete().eq("id", group.id);
+      return json(500, { error: "Could not finish Group ownership setup." });
+    }
+    return json(201, { group });
+  }
+
+  if (action === "group_join") {
+    const groupId = typeof input.group_id === "string" ? input.group_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(groupId)) return json(400, { error: "A valid group_id is required." });
+    const { data: group, error: groupError } = await admin.from("groups").select("id,privacy").eq("id", groupId).maybeSingle();
+    if (groupError) return json(500, { error: "Could not load this Group." });
+    if (!group) return json(404, { error: "Group not found." });
+    const status = group.privacy === "private" ? "pending" : "active";
+    const { data: membership, error } = await admin.from("group_members")
+      .upsert({ group_id: groupId, user_id: currentProfile.id, role: "member", status }, { onConflict: "group_id,user_id" })
+      .select("id,group_id,user_id,role,status,created_at").single();
+    if (error || !membership) return json(500, { error: "Could not request Group membership." });
+    return json(200, { membership });
+  }
+
+  if (action === "page_list") {
+    const { data, error } = await admin.from("page_members")
+      .select("role,page:pages(id,name,slug,description,owner_id,created_at)")
+      .eq("user_id", currentProfile.id);
+    if (error) return json(500, { error: "Could not load your Pages." });
+    return json(200, { pages: data ?? [] });
+  }
+
+  if (action === "group_list") {
+    const { data, error } = await admin.from("group_members")
+      .select("role,status,group:groups(id,name,description,privacy,owner_id,created_at)")
+      .eq("user_id", currentProfile.id).eq("status", "active");
+    if (error) return json(500, { error: "Could not load your Groups." });
+    return json(200, { groups: data ?? [] });
+  }
+
   if (action === "post_create") {
     const validation = validatePost(input);
     if (!validation.ok) return json(400, { error: validation.error });
@@ -281,6 +345,36 @@ Deno.serve(async (req: Request) => {
     catch (accessError) { console.error("Repost access check failed", accessError); return json(500, { error: "Could not verify repost access." }); }
     if (!post || !allowed) return json(404, { error: "Post not found." });
     if (post.author_id === currentProfile.id) return json(400, { error: "You cannot repost your own post." });
+    const destinationType = input.destination_type === "page" || input.destination_type === "group" ? input.destination_type : "profile";
+    if (destinationType !== "profile") {
+      const destinationId = typeof input.destination_id === "string" ? input.destination_id : "";
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) return json(400, { error: "A valid destination_id is required." });
+      let permitted = false;
+      if (destinationType === "page") {
+        const { data: membership, error: memberError } = await admin.from("page_members").select("role")
+          .eq("page_id", destinationId).eq("user_id", currentProfile.id).in("role", ["owner", "admin", "editor"]).maybeSingle();
+        if (memberError) return json(500, { error: "Could not verify Page permissions." });
+        permitted = !!membership;
+      } else {
+        const { data: membership, error: memberError } = await admin.from("group_members").select("role")
+          .eq("group_id", destinationId).eq("user_id", currentProfile.id).eq("status", "active")
+          .in("role", ["owner", "admin", "moderator"]).maybeSingle();
+        if (memberError) return json(500, { error: "Could not verify Group permissions." });
+        permitted = !!membership;
+      }
+      if (!permitted) return json(403, { error: "You need Page editor/admin access or Group moderator/admin access to repost there." });
+      const destination = destinationType === "page" ? { page_id: destinationId, group_id: null } : { page_id: null, group_id: destinationId };
+      const destinationColumn = destinationType === "page" ? "page_id" : "group_id";
+      const { data: existing, error: existingError } = await admin.from("post_reposts").select("id")
+        .eq("post_id", postId).eq("destination_type", destinationType).eq(destinationColumn, destinationId).maybeSingle();
+      if (existingError) return json(500, { error: "Could not check the existing repost." });
+      if (existing) return json(200, { reposted: false, already_reposted: true });
+      const { data: repost, error } = await admin.from("post_reposts")
+        .insert({ post_id: postId, user_id: currentProfile.id, destination_type: destinationType, ...destination, caption })
+        .select("id,post_id,user_id,destination_type,page_id,group_id,caption,created_at").single();
+      if (error || !repost) return json(500, { error: "Could not repost to this destination." });
+      return json(201, { reposted: true, repost });
+    }
     const { data: existing, error: existingError } = await admin.from("post_shares")
       .select("id").eq("post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
     if (existingError) return json(500, { error: "Could not check your repost." });
