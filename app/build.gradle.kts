@@ -19,6 +19,12 @@ android {
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_KRCvDwVXr1p6qD1ASuUzDg_CCvBAVdH\"")
     }
 
+    // Work around an upstream AndroidX Lifecycle Lint detector crash with
+    // Kotlin 2.4.0 analysis APIs. Keep all other Android Lint checks enabled.
+    lint {
+        disable += "NullSafeMutableLiveData"
+    }
+
     signingConfigs {
         create("release") {
             storeFile = System.getenv("RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }?.let { file(it) }
