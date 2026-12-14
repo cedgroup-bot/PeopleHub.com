@@ -31,7 +31,7 @@ The `firebase-profile` function now accepts a strict JSON `action` after verifyi
 - `profile_get` (default): retrieve or create the caller's profile.
 - `profile_update`: update only the caller's `display_name`, `bio`, or `username`, with input validation and duplicate-username handling.
 - `feed_read`: return public posts, the caller's own posts, and `friends`-visibility posts from accepted friends only. Deleted posts are excluded and the result is capped at 30.
-- `post_create`: create a post with `author_id` forced to the verified caller's profile; only `public` and `friends` visibility are accepted.
+- `post_create`: create a post with `author_id` forced to the verified caller's profile; only `public` and `friends` visibility are accepted.\n- `comment_read` / `comment_create` / `comment_delete`: read comments only when the caller can view the parent post, create comments as the verified profile, and soft-delete only the caller's own comments.\n- `reaction_toggle`: toggle one of the database-supported reactions (`like`, `love`, `care`, `haha`, `wow`, `sad`, `angry`) for a post the caller can view; return reaction counts and the caller's selected reaction.
 
 The service-role client bypasses RLS, so the function implements these ownership and visibility checks explicitly. This is an initial slice, not a complete replacement for RLS. It has not been deployed, and the Android UI has not yet been wired to these three new actions. Feed author enrichment and rate limiting remain outstanding. Pure input validators have dedicated Deno tests, and a GitHub Actions workflow now runs those tests plus Edge Function type-checking; end-to-end token and database authorization tests are still required.
 
