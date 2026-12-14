@@ -24,14 +24,10 @@ jobs:
           gradle-version: '8.9'
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
-      # PR builds validate compilation without consuming artifact storage.
-      # Main pushes and manual runs retain a short-lived installable APK.
-      - name: Upload debug APK
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
-        continue-on-error: true
-        with:
-          name: peoplehub-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 1
+      # Artifact uploads are paused because this repository's GitHub Actions
+      # artifact-storage quota is exhausted. The signed production APK is
+      # published independently to cedgroup-bot/PeopleHub-Releases.
+      - name: Explain debug artifact availability
+        run: |
+          echo "::notice::Debug APK compilation completed. GitHub Actions artifact upload is paused until repository artifact storage is available again."
+          echo "::notice::Use the signed production APK from https://github.com/cedgroup-bot/PeopleHub-Releases/releases for device installation.";
