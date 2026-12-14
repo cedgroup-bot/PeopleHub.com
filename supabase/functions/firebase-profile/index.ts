@@ -658,5 +658,83 @@ Deno.serve(async (req: Request) => {
     if (!data) return json(404, { error: "Friend relationship not found." });
     return json(200, { removed: true });
   }
+  if (action === "chat_create") {
+    const targetId = typeof input.profile_id === "string" ? input.profile_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetId)) return json(400, { error: "A valid profile_id is required." });
+    if (targetId === currentProfile.id) return json(400, { error: "You cannot start a conversation with yourself." });
+    const { data: friend, error: friendError } = await admin.from("friendships").select("id").eq("status", "accepted")
+      .or(`and(requester_id.eq.${currentProfile.id},addressee_id.eq.${targetId}),and(requester_id.eq.${targetId},addressee_id.eq.${currentProfile.id})`).maybeSingle();
+    if (friendError) return json(500, { error: "Could not verify this friend." });
+    if (!friend) return json(403, { error: "You can message accepted friends only." });
+    const { data: mine, error: mineError } = await admin.from("chat_participants").select("conversation_id").eq("user_id", currentProfile.id);
+    if (mineError) return json(500, { error: "Could not check existing conversations." });
+    const myIds = (mine ?? []).map((r) => r.conversation_id);
+    const { data: theirs, error: theirsError } = myIds.length ? await admin.from("chat_participants").select("conversation_id").eq("user_id", targetId).in("conversation_id", myIds) : { data: [], error: null };
+    if (theirsError) return json(500, { error: "Could not check existing conversations." });
+    for (const candidate of theirs ?? []) {
+      const { data: members, error: memberError } = await admin.from("chat_participants").select("user_id").eq("conversation_id", candidate.conversation_id);
+      if (memberError) return json(500, { error: "Could not verify conversation participants." });
+      if (members?.length === 2 && members.some((m) => m.user_id === currentProfile.id) && members.some((m) => m.user_id === targetId)) {
+        return json(200, { conversation: { id: candidate.conversation_id }, existing: true });
+      }
+    }
+    const { data: conversation, error: createError } = await admin.from("chat_conversations").insert({ created_by: currentProfile.id }).select("id,created_at,updated_at").single();
+    if (createError || !conversation) return json(500, { error: "Could not create this conversation." });
+    const { error: participantError } = await admin.from("chat_participants").insert([
+      { conversation_id: conversation.id, user_id: currentProfile.id },
+      { conversation_id: conversation.id, user_id: targetId },
+    ]);
+    if (participantError) {
+      await admin.from("chat_conversations").delete().eq("id", conversation.id);
+      return json(500, { error: "Could not set up conversation participants." });
+    }
+    return json(201, { conversation, existing: false });
+  }
+
+  if (action === "chat_list") {
+    const { data: memberships, error } = await admin.from("chat_participants").select("conversation_id").eq("user_id", currentProfile.id).limit(100);
+    if (error) return json(500, { error: "Could not load your conversations." });
+    const ids = [...new Set((memberships ?? []).map((m) => m.conversation_id))];
+    const { data: conversations, error: convError } = ids.length ? await admin.from("chat_conversations").select("id,created_at,updated_at").in("id", ids).order("updated_at", { ascending: false }).limit(100) : { data: [], error: null };
+    if (convError) return json(500, { error: "Could not load your conversations." });
+    const results = [];
+    for (const conv of conversations ?? []) {
+      const { data: members, error: memberError } = await admin.from("chat_participants").select("user_id,last_read_at").eq("conversation_id", conv.id).neq("user_id", currentProfile.id);
+      if (memberError) return json(500, { error: "Could not load conversation participants." });
+      const otherId = members?.[0]?.user_id;
+      if (!otherId) continue;
+      const { data: person, error: profileError } = await admin.from("profiles").select("id,username,display_name,avatar_url").eq("id", otherId).maybeSingle();
+      if (profileError) return json(500, { error: "Could not load conversation profile." });
+      const { data: lastMessage, error: messageError } = await admin.from("chat_messages").select("id,sender_id,body,created_at").eq("conversation_id", conv.id).is("deleted_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (messageError) return json(500, { error: "Could not load latest message." });
+      results.push({ ...conv, other_profile: person, last_message: lastMessage });
+    }
+    return json(200, { conversations: results });
+  }
+
+  if (action === "chat_read" || action === "chat_send") {
+    const conversationId = typeof input.conversation_id === "string" ? input.conversation_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)) return json(400, { error: "A valid conversation_id is required." });
+    const { data: membership, error: membershipError } = await admin.from("chat_participants").select("id").eq("conversation_id", conversationId).eq("user_id", currentProfile.id).maybeSingle();
+    if (membershipError) return json(500, { error: "Could not verify conversation access." });
+    if (!membership) return json(404, { error: "Conversation not found." });
+    if (action === "chat_read") {
+      const { data: messages, error } = await admin.from("chat_messages").select("id,conversation_id,sender_id,body,created_at,edited_at")
+        .eq("conversation_id", conversationId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
+      if (error) return json(500, { error: "Could not load messages." });
+      const { error: readError } = await admin.from("chat_participants").update({ last_read_at: new Date().toISOString() }).eq("id", membership.id);
+      if (readError) return json(500, { error: "Messages loaded, but read status could not be updated." });
+      return json(200, { messages: messages ?? [] });
+    }
+    const body = typeof input.body === "string" ? input.body.trim() : "";
+    if (!body || body.length > 4000) return json(400, { error: "Message must be between 1 and 4000 characters." });
+    const { data: message, error: sendError } = await admin.from("chat_messages").insert({ conversation_id: conversationId, sender_id: currentProfile.id, body })
+      .select("id,conversation_id,sender_id,body,created_at").single();
+    if (sendError || !message) return json(500, { error: "Could not send this message." });
+    const { error: updateError } = await admin.from("chat_conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId);
+    if (updateError) console.error("Conversation timestamp update failed", updateError.code);
+    return json(201, { message });
+  }
+
   return json(400, { error: "Unsupported action." });
 });
