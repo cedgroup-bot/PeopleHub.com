@@ -15,6 +15,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private val teal = Color.rgb(24, 119, 242)
@@ -127,6 +129,7 @@ class MainActivity : Activity() {
             "Channel" -> channels()
             "Profile" -> profile()
             "Menu" -> menu()
+            "Notifications" -> notificationsScreen()
             else -> simpleScreen(selected)
         }
         buildNav()
@@ -351,6 +354,123 @@ class MainActivity : Activity() {
             group.addView(View(this).apply { setBackgroundColor(Color.rgb(225, 230, 229)) }, LinearLayout.LayoutParams(-1, dp(1)))
         }
         section(group, Color.WHITE, 8)
+    }
+
+
+    private fun notificationsScreen() {
+        heading("Notifications", "Updates about your activity and community.")
+        val tools = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setBackgroundColor(Color.WHITE)
+        }
+        tools.addView(label("Your notifications", 16, ink, true), LinearLayout.LayoutParams(0, -2, 1f))
+        tools.addView(smallButton("Mark all read").apply {
+            setOnClickListener {
+                isEnabled = false
+                Thread {
+                    val outcome = runCatching { NotificationsRepository.markAllRead() }
+                    runOnUiThread {
+                        isEnabled = true
+                        if (outcome.isSuccess) loadNotifications() else showNotificationError(outcome.exceptionOrNull()?.message)
+                    }
+                }.start()
+            }
+        })
+        section(tools, Color.WHITE, 8)
+        section(label("Loading notifications…", 15, muted).apply {
+            setPadding(dp(16), dp(22), dp(16), dp(22))
+        }, Color.WHITE)
+        loadNotifications()
+    }
+
+    private fun loadNotifications() {
+        Thread {
+            val result = runCatching { NotificationsRepository.loadLatest() }
+            runOnUiThread {
+                if (selected != "Notifications") return@runOnUiThread
+                page.removeAllViews()
+                heading("Notifications", "Updates about your activity and community.")
+                if (result.isFailure) {
+                    showNotificationError(result.exceptionOrNull()?.message)
+                    return@runOnUiThread
+                }
+                val items = result.getOrNull() ?: JSONArray()
+                val tools = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(16), dp(10), dp(16), dp(10))
+                    setBackgroundColor(Color.WHITE)
+                }
+                tools.addView(label("Your notifications · ${items.length()}", 16, ink, true), LinearLayout.LayoutParams(0, -2, 1f))
+                tools.addView(smallButton("Mark all read").apply {
+                    setOnClickListener {
+                        Thread {
+                            val outcome = runCatching { NotificationsRepository.markAllRead() }
+                            runOnUiThread {
+                                if (outcome.isSuccess) loadNotifications()
+                                else showNotificationError(outcome.exceptionOrNull()?.message)
+                            }
+                        }.start()
+                    }
+                })
+                section(tools, Color.WHITE, 8)
+                if (items.length() == 0) {
+                    section(label("You're all caught up. New activity will appear here.", 15, muted).apply {
+                        setPadding(dp(16), dp(24), dp(16), dp(24))
+                    }, Color.WHITE)
+                    return@runOnUiThread
+                }
+                for (index in 0 until items.length()) {
+                    val item = items.optJSONObject(index) ?: continue
+                    notificationRow(item)
+                }
+            }
+        }.start()
+    }
+
+    private fun showNotificationError(message: String?) {
+        section(label(message ?: "Could not load notifications. Please try again.", 14, muted).apply {
+            setPadding(dp(16), dp(20), dp(16), dp(20))
+        }, Color.WHITE, 8)
+        val retry = smallButton("Retry")
+        retry.setOnClickListener { loadNotifications() }
+        section(retry, Color.WHITE)
+    }
+
+    private fun notificationRow(item: JSONObject) {
+        val unread = item.isNull("read_at") || item.optString("read_at").isBlank()
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            setBackgroundColor(if (unread) softBlue else Color.WHITE)
+            isClickable = true
+            isFocusable = true
+            background = rounded(if (unread) softBlue else Color.WHITE, 0)
+            setOnClickListener {
+                val id = item.optString("id")
+                Thread {
+                    val result = runCatching { if (unread) NotificationsRepository.markRead(id) }
+                    runOnUiThread {
+                        if (result.isFailure) showNotificationError(result.exceptionOrNull()?.message)
+                        else loadNotifications()
+                    }
+                }.start()
+            }
+        }
+        row.addView(circle(42), LinearLayout.LayoutParams(dp(42), dp(42)))
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        val title = item.optString("title").ifBlank { item.optString("notification_type").replace('_', ' ').replaceFirstChar { it.uppercase() } }
+        content.addView(label(title, 15, ink, unread || true))
+        val body = item.optString("body")
+        if (body.isNotBlank()) content.addView(label(body, 13, muted).apply { setPadding(0, dp(4), 0, 0) })
+        val date = item.optString("created_at")
+        if (date.isNotBlank()) content.addView(label(date.take(16).replace('T', ' '), 11, muted).apply { setPadding(0, dp(5), 0, 0) })
+        row.addView(content, LinearLayout.LayoutParams(0, -2, 1f))
+        if (unread) row.addView(View(this).apply { background = rounded(teal, 5) }, LinearLayout.LayoutParams(dp(9), dp(9)))
+        section(row, Color.WHITE, 1)
     }
 
     private fun simpleScreen(title: String) {
