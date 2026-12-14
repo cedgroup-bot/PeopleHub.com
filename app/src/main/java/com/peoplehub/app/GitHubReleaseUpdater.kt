@@ -17,13 +17,14 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
 /** GitHub Releases updater. Release notes must include versionCode: N and mandatory: true|false. */
 object GitHubReleaseUpdater {
-    private const val RELEASE_API = "https://api.github.com/repos/cedgroup-bot/PeopleHub-Releases/releases/latest"
+    private const val RELEASE_API = "https://api.github.com/repos/cedgroup-bot/PeopleHub-Releases/releases?per_page=30"
     private const val APK_ASSET = "PeopleHub.apk"
     private const val PREFS = "peoplehub_update_prefs"
     private const val KEY_DISMISSED = "dismissed_version"
@@ -45,31 +46,42 @@ object GitHubReleaseUpdater {
                     setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
                 if (connection.responseCode != HttpURLConnection.HTTP_OK) return@Thread
-                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                if (json.optBoolean("draft") || json.optBoolean("prerelease")) return@Thread
-                val body = json.optString("body", "")
-                val versionCode = Regex("(?im)^\\s*versionCode\\s*:\\s*(\\d+)\\s*$")
-                    .find(body)?.groupValues?.get(1)?.toIntOrNull() ?: return@Thread
-                val mandatory = Regex("(?im)^\\s*mandatory\\s*:\\s*true\\s*$").containsMatchIn(body)
+                val releases = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
                 @Suppress("DEPRECATION")
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
                 val installed = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-                if (versionCode.toLong() <= installed) return@Thread
+
+                // GitHub's /releases/latest can select the wrong release when imported
+                // releases share the same created_at timestamp. Select by app versionCode.
+                val eligible = (0 until releases.length()).mapNotNull { index ->
+                    val release = releases.optJSONObject(index) ?: return@mapNotNull null
+                    if (release.optBoolean("draft") || release.optBoolean("prerelease")) return@mapNotNull null
+                    val releaseBody = release.optString("body", "")
+                    val code = Regex("(?im)^\\\\s*versionCode\\\\s*:\\\\s*(\\\\d+)\\\\s*$")
+                        .find(releaseBody)?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
+                    val assets = release.optJSONArray("assets") ?: return@mapNotNull null
+                    var assetUrl: String? = null
+                    for (assetIndex in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(assetIndex) ?: continue
+                        if (asset.optString("name") == APK_ASSET &&
+                            asset.optLong("size", 0L) > 0L) {
+                            assetUrl = asset.optString("browser_download_url")
+                            break
+                        }
+                    }
+                    val safeUrl = assetUrl?.takeIf { it.startsWith("https://") } ?: return@mapNotNull null
+                    Triple(code, release, safeUrl)
+                }.filter { it.first.toLong() > installed }
+                    .maxByOrNull { it.first } ?: return@Thread
+
+                val versionCode = eligible.first
+                val json = eligible.second
+                val apkUrl = eligible.third
+                val body = json.optString("body", "")
+                val mandatory = Regex("(?im)^\\\\s*mandatory\\\\s*:\\\\s*true\\\\s*$").containsMatchIn(body)
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 if (!force && !mandatory && prefs.getInt(KEY_DISMISSED, -1) == versionCode) return@Thread
                 if (prefs.getLong(KEY_DOWNLOAD_ID, -1L) != -1L) return@Thread
-
-                val assets = json.optJSONArray("assets") ?: return@Thread
-                var apkUrl: String? = null
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    if (asset.optString("name") in setOf(APK_ASSET, "app-release.apk") &&
-                        asset.optLong("size", 0L) > 0L) {
-                        apkUrl = asset.optString("browser_download_url")
-                        break
-                    }
-                }
-                val url = apkUrl?.takeIf { it.startsWith("https://") } ?: return@Thread
                 val title = json.optString("name").ifBlank { json.optString("tag_name") }
                 val notes = body.lineSequence()
                     .takeWhile { !it.trim().startsWith("versionCode:", ignoreCase = true) }
