@@ -1,0 +1,51 @@
+# Firebase and Supabase authorization plan
+
+## Current boundary
+
+Firebase Authentication remains the only end-user sign-in system. The Android client sends a Firebase ID token to the `firebase-profile` Edge Function. That function verifies the token signature against Google's Secure Token public keys and checks the Firebase project issuer, audience, expiry, subject, and verified-email claim.
+
+The function uses the Supabase service-role key only on the server to find or create the matching `profiles` row. The key must never be added to Android BuildConfig, source control, logs, or an APK.
+
+## Important limitation
+
+The profile endpoint does not authorize the rest of the social API. Firebase ID tokens do not automatically become Supabase PostgREST `authenticated` sessions. The existing table policies are scoped to the Supabase database role `authenticated` and use `private.current_profile_id()` to resolve the caller.
+
+The existing Android `SupabaseClientProvider` sends the Firebase token directly to the Supabase Data API. That is not a supported authorization bridge. Do not use it for new features, and do not solve the problem by granting broad `anon` access or disabling row-level security.
+
+## Existing data model
+
+The social tables reference `profiles.id`:
+- `posts.author_id`
+- `post_comments.author_id`
+- `post_media.uploader_id`
+- `post_reactions.user_id`
+- `post_shares.user_id`
+- `stories.author_id`
+- `friendships.requester_id` and `friendships.addressee_id`
+
+The profile-to-`auth.users` foreign key prevents using an independent Firebase identity UUID as the profile ID. The migration in this branch removes only that FK; it does not delete or rewrite existing profiles. The database already has a partial unique index on non-null `profiles.firebase_uid`, so the migration must not create a duplicate index.
+
+## Required next phase: social API gateway
+
+Before enabling social features against production data, implement an explicit allowlisted API. Every request must:
+1. Verify the Firebase ID token independently (never trust a UID supplied in the JSON body).
+2. Resolve the verified Firebase `sub` to exactly one `profiles.id`.
+3. Validate the operation and every input field against a strict schema.
+4. Enforce the equivalent of the existing RLS rules in server-side queries or carefully designed SQL functions.
+5. Scope every read/write to the resolved profile ID and enforce post visibility, friendship status, ownership, story expiry, and parent-record checks.
+6. Return only the columns required by the Android UI; never return service credentials.
+7. Apply pagination limits, request-size limits, and rate limits.
+
+Initial operations should be limited to profile read/update, public-and-friends feed reads, post creation/edit/delete, comment create/read/delete, reactions, friendship requests/accept/reject, and story create/read/delete. Media upload and realtime messaging require separate authorization designs and must not be treated as covered by this endpoint.
+
+## Deployment gates
+
+- Do not apply the profile migration until the existing profile rows and their references have been backed up and the migration is reviewed.
+- Configure `firebase-profile` with platform JWT verification disabled only because the function verifies Firebase JWTs itself.
+- Set `SUPABASE_SERVICE_ROLE_KEY` as a server-side Edge Function secret.
+- Test valid, expired, wrong-audience, wrong-issuer, invalid-signature, and unverified-email tokens.
+- Test concurrent first-login requests and verify the unique Firebase UID constraint prevents duplicates.
+- Test that one user cannot read or mutate another user's private records.
+- Keep the function and database changes in a test environment until all gates pass.
+
+No production schema change or Edge Function deployment is authorized by this document.
