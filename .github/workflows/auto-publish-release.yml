@@ -15,13 +15,12 @@ concurrency:
 
 jobs:
   version-and-release:
-    # A production release is intentional only when the source commit message
-    # contains [release]. Ordinary debug builds must never consume version numbers.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
-      contains(github.event.workflow_run.head_commit.message, '[release]') &&
+      (contains(github.event.workflow_run.head_commit.message, '[release]') ||
+       contains(github.event.workflow_run.head_commit.message, '[publish-existing]')) &&
       !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):') &&
       !startsWith(github.event.workflow_run.head_commit.message, 'fix(updater):') &&
       !contains(github.event.workflow_run.head_commit.message, 'fix(updater):') &&
@@ -39,8 +38,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Increment production version safely
+      - name: Prepare version and tag
         id: version
+        env:
+          PUBLISH_EXISTING: ${ contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }
         shell: bash
         run: |
           set -euo pipefail
@@ -48,28 +49,41 @@ jobs:
           CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$FILE" | head -n1)"
           NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$FILE" | head -n1)"
           test -n "$CODE" && test -n "$NAME"
-          IFS=. read -r MAJOR MINOR PATCH <<< "$NAME"
-          [[ "$MAJOR" =~ ^[0-9]+$ && "$MINOR" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]] || {
-            echo "::error::versionName must use MAJOR.MINOR.PATCH format"; exit 1;
-          }
-          NEXT_CODE=$((CODE + 1))
-          NEXT_NAME="$MAJOR.$MINOR.$((PATCH + 1))"
-          NEXT_TAG="v$NEXT_NAME"
-          if git show-ref --verify --quiet "refs/tags/$NEXT_TAG"; then
-            echo "::error::Tag $NEXT_TAG already exists. Refusing to overwrite or reuse it."
-            exit 1
+
+          if [ "$PUBLISH_EXISTING" = "true" ]; then
+            NEXT_CODE="$CODE"
+            NEXT_NAME="$NAME"
+            NEXT_TAG="v$NAME"
+            git show-ref --verify --quiet "refs/tags/$NEXT_TAG" || {
+              echo "::error::Requested existing tag $NEXT_TAG does not exist."
+              exit 1
+            }
+          else
+            IFS=. read -r MAJOR MINOR PATCH <<< "$NAME"
+            [[ "$MAJOR" =~ ^[0-9]+$ && "$MINOR" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]] || {
+              echo "::error::versionName must use MAJOR.MINOR.PATCH format"; exit 1;
+            }
+            NEXT_CODE=$((CODE + 1))
+            NEXT_NAME="$MAJOR.$MINOR.$((PATCH + 1))"
+            NEXT_TAG="v$NEXT_NAME"
+            if git show-ref --verify --quiet "refs/tags/$NEXT_TAG"; then
+              echo "::error::Tag $NEXT_TAG already exists. Refusing to overwrite or reuse it."
+              exit 1
+            fi
+            sed -i -E "s/^([[:space:]]*versionCode[[:space:]]*=[[:space:]]*)[0-9]+/\1$NEXT_CODE/" "$FILE"
+            sed -i -E "s/^([[:space:]]*versionName[[:space:]]*=[[:space:]]*)\"[^\"]+\"/\1\"$NEXT_NAME\"/" "$FILE"
+            grep -q "versionCode = $NEXT_CODE" "$FILE"
+            grep -q "versionName = \"$NEXT_NAME\"" "$FILE"
           fi
-          sed -i -E "s/^([[:space:]]*versionCode[[:space:]]*=[[:space:]]*)[0-9]+/\\1$NEXT_CODE/" "$FILE"
-          sed -i -E "s/^([[:space:]]*versionName[[:space:]]*=[[:space:]]*)\"[^\"]+\"/\\1\"$NEXT_NAME\"/" "$FILE"
-          grep -q "versionCode = $NEXT_CODE" "$FILE"
-          grep -q "versionName = \"$NEXT_NAME\"" "$FILE"
+
           echo "version_code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$NEXT_NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Commit version and create immutable release tag
+        if: ${ !contains(github.event.workflow_run.head_commit.message, '[publish-existing]') }
         env:
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${ steps.version.outputs.tag }
         run: |
           set -euo pipefail
           git add app/build.gradle.kts
@@ -78,5 +92,14 @@ jobs:
           git tag "$TAG"
           git push origin "refs/tags/$TAG"
 
-      # The v* tag push starts Android Signed Release exactly once.
-      # Do not dispatch a second run: tag-triggered builds publish by default.
+      - name: Start signed release workflow
+        env:
+          GH_TOKEN: ${ github.token }
+          TAG: ${ steps.version.outputs.tag }
+        run: |
+          set -euo pipefail
+          gh workflow run android-release.yml --repo "$GITHUB_REPOSITORY" \
+            --ref main \
+            --field "tag=$TAG" \
+            --field "mandatory=false" \
+            --field "verification_only=false"
