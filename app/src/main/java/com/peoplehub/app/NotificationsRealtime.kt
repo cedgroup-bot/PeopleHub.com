@@ -10,20 +10,21 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground notification stream.
- *
- * This version uses the schema-wide Insert flow API supported by the current
- * SDK signature. Supabase authorization/RLS remains responsible for access.
- * Refreshing the notification list performs the user-specific query.
+ * RLS protects row access; the user-specific filter limits subscription events.
  */
 object NotificationsRealtime {
     fun start(profileId: String, scope: CoroutineScope, onChange: () -> Unit) {
         scope.launch {
             val channel = SupabaseClientProvider.client.realtime.channel(
-                "peoplehub-notifications-$profileId"
+                "peoplehub-notifications-$profileId",
+                {}
             )
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(
                 schema = "public"
-            )
+            ) {
+                table = "notifications"
+                filter = "user_id=eq.$profileId"
+            }
 
             inserts.onEach { onChange() }.launchIn(this)
             channel.subscribe()
