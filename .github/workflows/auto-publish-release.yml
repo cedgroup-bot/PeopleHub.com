@@ -84,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           git add app/build.gradle.kts
-          git commit -m "chore(release): prepare $TAG [skip ci]"
+          git commit -m "chore(release): prepare $TAG"
           git push origin HEAD:main
           git tag "$TAG"
           git push origin "refs/tags/$TAG"
