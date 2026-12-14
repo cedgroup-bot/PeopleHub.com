@@ -123,11 +123,12 @@ jobs:
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           BASELINE_DIR="$RUNNER_TEMP/peoplehub-v1.0.20"
-          mkdir -p "$BASELINE_DIR"
+          mkdir -p "$BASELINE_DIR" "$BASELINE_DIR/current"
           test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN; cannot verify production signing continuity."; exit 1; }
 
           # The trusted production APK is the reference; never trust the candidate keystore alone.
           gh release download v1.0.20 --repo "$TARGET_REPO" --pattern PeopleHub.apk --dir "$BASELINE_DIR"
+          gh release download v1.0.21 --repo "$TARGET_REPO" --pattern PeopleHub.apk --dir "$BASELINE_DIR/current"
           BASELINE_APK="$BASELINE_DIR/PeopleHub.apk"
           test -s "$BASELINE_APK" || { echo "::error::Production baseline v1.0.20/PeopleHub.apk is unavailable."; exit 1; }
 
@@ -152,7 +153,14 @@ jobs:
           test "$BASELINE_PACKAGE" = "com.peoplehub.app"
           test "$CANDIDATE_PACKAGE" = "$BASELINE_PACKAGE" || { echo "::error::APK package differs from production baseline."; exit 1; }
 
-          echo "Production signing certificate continuity verified against v1.0.20."
+          CURRENT_APK="$BASELINE_DIR/current/PeopleHub.apk"
+          test -s "$CURRENT_APK" || { echo "::error::Production baseline v1.0.21/PeopleHub.apk is unavailable."; exit 1; }
+          "$APKSIGNER" verify --verbose "$CURRENT_APK"
+          CURRENT_CERT="$("$APKSIGNER" verify --print-certs "$CURRENT_APK" | grep -oE '[[:xdigit:]]{64}' | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          test "$CURRENT_CERT" = "$CANDIDATE_CERT" || { echo "::error::Signing certificate mismatch against latest production v1.0.21."; exit 1; }
+          CURRENT_PACKAGE="$("$AAPT" dump badging "$CURRENT_APK" | awk -F"'" '/^package:/ {print $2; exit}')"
+          test "$CURRENT_PACKAGE" = "com.peoplehub.app" || { echo "::error::Unexpected package in latest production APK."; exit 1; }
+          echo "Production signing certificate continuity verified against v1.0.20 and v1.0.21."
           echo "Signer SHA-256: $CANDIDATE_CERT"
           echo "Package continuity verified: $CANDIDATE_PACKAGE"
 
