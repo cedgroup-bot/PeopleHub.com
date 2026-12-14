@@ -101,7 +101,7 @@ jobs:
             echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN. Configure a token with Actions: write and Contents: read/write on this repository."
             exit 1
           }
-          gh workflow run android-release.yml --repo "$GITHUB_REPOSITORY" \
+          gh workflow run 451230041 --repo "$GITHUB_REPOSITORY" \
             --ref main \
             --field "tag=$TAG" \
             --field "mandatory=false" \
