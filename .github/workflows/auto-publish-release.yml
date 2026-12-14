@@ -91,10 +91,16 @@ jobs:
 
       - name: Start signed release workflow
         env:
-          GH_TOKEN: ${{ github.token }}
+          # GITHUB_TOKEN-triggered workflow_dispatch events do not start another
+          # workflow. Use the repository PAT so the release workflow runs automatically.
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
+          test -n "$GH_TOKEN" || {
+            echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN. Configure a token with Actions: write and Contents: read/write on this repository."
+            exit 1
+          }
           gh workflow run android-release.yml --repo "$GITHUB_REPOSITORY" \
             --ref main \
             --field "tag=$TAG" \
