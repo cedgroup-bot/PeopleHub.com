@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { validatePost, validateProfileUpdates } from "./validation.ts";
+import { validateComment, validatePost, validateProfileUpdates, validateReaction } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
   assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
@@ -89,4 +89,23 @@ Deno.test("post creation never accepts caller-provided author identity", () => {
 
 Deno.test("post visibility rejects non-string values", () => {
   assertEquals(validatePost({ body: "A post", visibility: ["public"] }).ok, false);
+});
+
+Deno.test("comment validation trims text and enforces non-empty content", () => {
+  assertEquals(validateComment({ body: "  Nice post  " }), { ok: true, body: "Nice post" });
+  assertEquals(validateComment({ body: "   " }).ok, false);
+});
+
+Deno.test("comment validation enforces the 2000 character limit", () => {
+  assertEquals(validateComment({ body: "x".repeat(2000) }).ok, true);
+  assertEquals(validateComment({ body: "x".repeat(2001) }).ok, false);
+});
+
+Deno.test("reaction validation defaults to like and accepts supported reactions", () => {
+  assertEquals(validateReaction({}), { ok: true, reaction: "like" });
+  assertEquals(validateReaction({ reaction: "love" }), { ok: true, reaction: "love" });
+});
+
+Deno.test("reaction validation rejects unknown values and caller identity fields do not matter", () => {
+  assertEquals(validateReaction({ reaction: "admin", user_id: "someone-else" }).ok, false);
 });
