@@ -31,10 +31,13 @@ class MainActivity : Activity() {
     private var selected = "Feed"
     private var channelFilter = "For you"
     private var profileTab = "Posts"
+    private var unreadNotificationsCount = 0
+    private var notificationsMenuLabel: TextView? = null
 
     override fun onResume() {
         super.onResume()
         GitHubReleaseUpdater.onHostResume(this)
+        refreshUnreadNotificationsCount()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -333,7 +336,10 @@ class MainActivity : Activity() {
         group.addView(label(title, 18, ink, true).apply { setPadding(0, dp(4), 0, dp(10)) })
         items.forEach { item ->
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(15), 0, dp(15)) }
-            row.addView(label(item, 16, ink), LinearLayout.LayoutParams(0, -2, 1f))
+            val displayItem = if (item == "Notifications" && unreadNotificationsCount > 0) "$item · $unreadNotificationsCount unread" else item
+            val itemLabel = label(displayItem, 16, ink)
+            if (item == "Notifications") notificationsMenuLabel = itemLabel
+            row.addView(itemLabel, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(label("›", 25, muted))
             row.setOnClickListener {
                 if (item == "Log out") {
@@ -356,6 +362,30 @@ class MainActivity : Activity() {
         section(group, Color.WHITE, 8)
     }
 
+
+
+    private fun refreshUnreadNotificationsCount() {
+        if (!FirebaseAuthSession.hasSession(this)) return
+        Thread {
+            val countResult = runCatching {
+                val items = NotificationsRepository.loadLatest(100)
+                var count = 0
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    if (item.isNull("read_at") || item.optString("read_at").isBlank()) count++
+                }
+                count
+            }
+            runOnUiThread {
+                if (countResult.isSuccess) {
+                    unreadNotificationsCount = countResult.getOrNull() ?: 0
+                    notificationsMenuLabel?.text = if (unreadNotificationsCount > 0) {
+                        "Notifications · $unreadNotificationsCount unread"
+                    } else "Notifications"
+                }
+            }
+        }.start()
+    }
 
     private fun notificationsScreen() {
         heading("Notifications", "Updates about your activity and community.")
@@ -463,7 +493,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, dp(8), 0)
         }
         val title = item.optString("title").ifBlank { item.optString("notification_type").replace('_', ' ').replaceFirstChar { it.uppercase() } }
-        content.addView(label(title, 15, ink, unread || true))
+        content.addView(label(title, 15, ink, true))
         val body = item.optString("body")
         if (body.isNotBlank()) content.addView(label(body, 13, muted).apply { setPadding(0, dp(4), 0, 0) })
         val date = item.optString("created_at")
