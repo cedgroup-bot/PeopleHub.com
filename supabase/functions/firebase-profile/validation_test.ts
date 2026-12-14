@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
   assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
@@ -137,4 +137,18 @@ Deno.test("profile posts reject a Page or Group destination id", () => {
     destination_type: "profile",
     destination_id: "550e8400-e29b-41d4-a716-446655440000",
   }).ok, false);
+});
+
+Deno.test("Story validation trims text and defaults to friends audience", () => {
+  assertEquals(validateStory({ body: "  A moment  " }), { ok: true, body: "A moment", visibility: "friends" });
+});
+
+Deno.test("Story validation rejects blank or oversized text", () => {
+  assertEquals(validateStory({ body: " " }).ok, false);
+  assertEquals(validateStory({ body: "x".repeat(1001) }).ok, false);
+});
+
+Deno.test("Story validation accepts public audience and rejects invalid audience", () => {
+  assertEquals(validateStory({ body: "Hello", visibility: "public" }), { ok: true, body: "Hello", visibility: "public" });
+  assertEquals(validateStory({ body: "Hello", visibility: "private" }).ok, false);
 });
