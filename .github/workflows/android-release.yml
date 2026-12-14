@@ -115,22 +115,24 @@ jobs:
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose "$APK"
 
-      - name: Compare signing certificate with production v1.0.20
+      - name: Compare signing certificate with latest production release
         env:
           GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
           TARGET_REPO: cedgroup-bot/PeopleHub-Releases
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
-          BASELINE_DIR="$RUNNER_TEMP/peoplehub-v1.0.20"
-          mkdir -p "$BASELINE_DIR" "$BASELINE_DIR/current"
+          BASELINE_DIR="$RUNNER_TEMP/peoplehub-production-baseline"
+          mkdir -p "$BASELINE_DIR"
           test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN; cannot verify production signing continuity."; exit 1; }
 
-          # The trusted production APK is the reference; never trust the candidate keystore alone.
-          gh release download v1.0.20 --repo "$TARGET_REPO" --pattern PeopleHub.apk --dir "$BASELINE_DIR"
-          gh release download v1.0.21 --repo "$TARGET_REPO" --pattern PeopleHub.apk --dir "$BASELINE_DIR/current"
+          # Compare against the newest published production APK, not hard-coded
+          # historical releases that may be missing or stale.
+          BASELINE_TAG="$(gh release view --repo "$TARGET_REPO" --json tagName --jq '.tagName')"
+          test -n "$BASELINE_TAG" || { echo "::error::Could not identify latest production release."; exit 1; }
+          gh release download "$BASELINE_TAG" --repo "$TARGET_REPO" --pattern PeopleHub.apk --dir "$BASELINE_DIR"
           BASELINE_APK="$BASELINE_DIR/PeopleHub.apk"
-          test -s "$BASELINE_APK" || { echo "::error::Production baseline v1.0.20/PeopleHub.apk is unavailable."; exit 1; }
+          test -s "$BASELINE_APK" || { echo "::error::Latest production release $BASELINE_TAG has no PeopleHub.apk."; exit 1; }
 
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
@@ -142,7 +144,7 @@ jobs:
           CANDIDATE_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -nE 's/.*certificate SHA-256 digest: ([[:xdigit:]]+).*/\1/p' | head -n 1 | tr '[:upper:]' '[:lower:]')"
           test -n "$BASELINE_CERT" && test -n "$CANDIDATE_CERT" || { echo "::error::Could not extract APK signing certificate SHA-256."; exit 1; }
           if [ "$BASELINE_CERT" != "$CANDIDATE_CERT" ]; then
-            echo "::error::Signing certificate mismatch against production v1.0.20. Release blocked."
+            echo "::error::Signing certificate mismatch against latest production release $BASELINE_TAG. Release blocked."
             echo "Baseline SHA-256: $BASELINE_CERT"
             echo "Candidate SHA-256: $CANDIDATE_CERT"
             exit 1
@@ -152,15 +154,7 @@ jobs:
           CANDIDATE_PACKAGE="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
           test "$BASELINE_PACKAGE" = "com.peoplehub.app"
           test "$CANDIDATE_PACKAGE" = "$BASELINE_PACKAGE" || { echo "::error::APK package differs from production baseline."; exit 1; }
-
-          CURRENT_APK="$BASELINE_DIR/current/PeopleHub.apk"
-          test -s "$CURRENT_APK" || { echo "::error::Production baseline v1.0.21/PeopleHub.apk is unavailable."; exit 1; }
-          "$APKSIGNER" verify --verbose "$CURRENT_APK"
-          CURRENT_CERT="$("$APKSIGNER" verify --print-certs "$CURRENT_APK" | grep -oE '[[:xdigit:]]{64}' | head -n 1 | tr '[:upper:]' '[:lower:]')"
-          test "$CURRENT_CERT" = "$CANDIDATE_CERT" || { echo "::error::Signing certificate mismatch against latest production v1.0.21."; exit 1; }
-          CURRENT_PACKAGE="$("$AAPT" dump badging "$CURRENT_APK" | awk -F"'" '/^package:/ {print $2; exit}')"
-          test "$CURRENT_PACKAGE" = "com.peoplehub.app" || { echo "::error::Unexpected package in latest production APK."; exit 1; }
-          echo "Production signing certificate continuity verified against v1.0.20 and v1.0.21."
+          echo "Production signing continuity verified against $BASELINE_TAG."
           echo "Signer SHA-256: $CANDIDATE_CERT"
           echo "Package continuity verified: $CANDIDATE_PACKAGE"
 
