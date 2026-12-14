@@ -307,8 +307,8 @@ class MainActivity : Activity() {
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
         details.addView(label(name, 15, ink, true))
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(smallButton(primary), LinearLayout.LayoutParams(0, dp(42), 1f))
-        buttons.addView(smallButton(secondary), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
+        buttons.addView(smallButton(primary).apply { setOnClickListener { Toast.makeText(this@MainActivity, if (primary == "Confirm") "Friend request action needs the live friends service." else "Friend discovery needs the live friends service.", Toast.LENGTH_LONG).show() } }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        buttons.addView(smallButton(secondary).apply { setOnClickListener { Toast.makeText(this@MainActivity, "Friend list changes need the live friends service.", Toast.LENGTH_LONG).show() } }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
         details.addView(buttons)
         row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
         page.addView(row)
@@ -329,8 +329,8 @@ class MainActivity : Activity() {
             val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
             card.addView(View(this@MainActivity).apply { background = rounded(pale, 12) }, LinearLayout.LayoutParams(-1, dp(210)))
             card.addView(label("▶", 32, muted, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, dp(0)).apply { height = dp(0) })
-            card.addView(label("PeopleHub channel", 15, ink, true).apply { setPadding(0, dp(12), 0, 0) })
-            card.addView(label("Video preview · Tap to view", 13, muted))
+            card.addView(label("PeopleHub channel", 15, ink, true).apply { setPadding(0, dp(12), 0, 0); setOnClickListener { open("Channel: PeopleHub") } })
+            card.addView(label("Video preview · Tap to view", 13, muted).apply { setOnClickListener { open("Video: PeopleHub channel") } })
             section(card, Color.WHITE, 8)
         }
     }
@@ -342,7 +342,7 @@ class MainActivity : Activity() {
         details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
         details.addView(label("Your name", 23, ink, true).apply { setPadding(0, dp(12), 0, dp(4)) })
         details.addView(label("Add a short bio", 15, muted))
-        details.addView(smallButton("Edit profile").apply { setTextColor(Color.WHITE); background = rounded(teal, 8) }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14) })
+        details.addView(smallButton("Edit profile").apply { setTextColor(Color.WHITE); background = rounded(teal, 8); setOnClickListener { open("Edit profile") } }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14) })
         section(details, Color.WHITE)
         val tabs = LinearLayout(this).apply { setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
         listOf("Posts", "About", "Photos").forEach { t ->
