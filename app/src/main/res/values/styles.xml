@@ -12,6 +12,5 @@
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowSplashScreenBackground">#FFFFFF</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/peoplehub_logo</item>
-        <item name="android:postSplashScreenTheme">@style/Theme.PeopleHub</item>
     </style>
 </resources>
