@@ -224,6 +224,8 @@ class MainActivity : Activity() {
         feedError = null
         Thread {
             try {
+                // Provision the profile for existing verified Firebase sessions before social queries.
+                ProfileRepository.ensureCurrentProfile()
                 val result = FeedRepository.readFeed()
                 runOnUiThread {
                     feedPosts = result
