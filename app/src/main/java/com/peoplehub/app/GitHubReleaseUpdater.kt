@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -45,7 +46,10 @@ object GitHubReleaseUpdater {
                     setRequestProperty("User-Agent", "PeopleHub-Android-Updater")
                     setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@Thread
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                    if (force) showCheckMessage(context, "Couldn't check for updates. Please check your internet connection and try again.")
+                    return@Thread
+                }
                 val releases = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
                 @Suppress("DEPRECATION")
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -72,7 +76,11 @@ object GitHubReleaseUpdater {
                     val safeUrl = assetUrl?.takeIf { it.startsWith("https://") } ?: return@mapNotNull null
                     Triple(code, release, safeUrl)
                 }.filter { it.first.toLong() > installed }
-                    .maxByOrNull { it.first } ?: return@Thread
+                    .maxByOrNull { it.first }
+                if (eligible == null) {
+                    if (force) showCheckMessage(context, "You're using the latest version of PeopleHub.")
+                    return@Thread
+                }
 
                 val versionCode = eligible.first
                 val json = eligible.second
@@ -93,11 +101,18 @@ object GitHubReleaseUpdater {
                     }
                 }
             } catch (_: Exception) {
-                // Update checks fail softly and never block normal app startup.
+                if (force) showCheckMessage(context, "Couldn't check for updates. Please try again later.")
+                // Automatic update checks fail softly and never block normal app startup.
             } finally {
                 connection?.disconnect()
             }
         }.start()
+    }
+
+    private fun showCheckMessage(context: Context, message: String) {
+        mainHandler.post {
+            Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showUpdate(activity: Activity, code: Int, title: String, notes: String, mandatory: Boolean, url: String) {
