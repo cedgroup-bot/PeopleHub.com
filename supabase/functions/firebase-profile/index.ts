@@ -199,7 +199,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === "comment_read") {
       const { data, error } = await admin.from("post_comments")
-        .select("id,post_id,author_id,body,created_at,profiles:author_id(display_name,username,avatar_url)")
+        .select("id,post_id,author_id,body,created_at")
         .eq("post_id", postId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
       if (error) { console.error("Comment read failed", error.code); return json(500, { error: "Could not load comments." }); }
       return json(200, { comments: data ?? [] });
