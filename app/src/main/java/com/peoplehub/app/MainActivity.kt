@@ -276,7 +276,11 @@ class MainActivity : Activity() {
         prompt.background = rounded(Color.WHITE, 28, Color.LTGRAY)
         prompt.setPadding(dp(18), dp(12), dp(18), dp(12))
         composer.addView(prompt, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-        prompt.setOnClickListener { open("Create post") }
+        prompt.setOnClickListener {
+            activeCommunity = null
+            activeCommunityType = null
+            open("Create post")
+        }
         section(composer, Color.WHITE, 8)
         stories()
         section(actionButton("Refresh feed") {
