@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
@@ -581,10 +581,9 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "story_create") {
-    const body = typeof input.body === "string" ? input.body.trim() : "";
-    const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
-    if (!body || body.length > 1000) return json(400, { error: "Story text must be between 1 and 1000 characters." });
-    if (visibility !== "public" && visibility !== "friends") return json(400, { error: "Story visibility must be public or friends." });
+    const validation = validateStory(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const { body, visibility } = validation;
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const { data: story, error } = await admin.from("stories").insert({
