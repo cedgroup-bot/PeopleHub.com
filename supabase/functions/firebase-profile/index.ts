@@ -308,7 +308,7 @@ Deno.serve(async (req: Request) => {
     // Private Group members can see posts shared inside their private Group.
     let visiblePosts = posts ?? [];
     if (isPage || !isPrivateGroup) {
-      const filtered: Record<string, unknown>[] = [];
+      const filtered: typeof visiblePosts = [];
       for (const post of visiblePosts) {
         try {
           if (await canViewPost(admin, post, currentProfile.id)) filtered.push(post);
