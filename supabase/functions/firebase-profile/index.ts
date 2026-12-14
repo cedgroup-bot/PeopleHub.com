@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { validatePost, validateProfileUpdates } from "./validation.ts";
 
@@ -24,7 +24,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function resolveProfile(admin: ReturnType<typeof createClient>, uid: string) {
+async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
   return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
 }
 
