@@ -7,14 +7,13 @@ on:
 
 permissions:
   contents: write
-  actions: write
 
 concurrency:
   group: peoplehub-auto-release
   cancel-in-progress: false
 
 jobs:
-  version-and-release:
+  tag-versioned-release:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
@@ -23,56 +22,40 @@ jobs:
       !startsWith(github.event.workflow_run.head_commit.message, 'fix(updater):')
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout latest main
+      - name: Checkout exact successful commit
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
-      - name: Configure Git identity
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Increment production version
-        id: version
-        shell: bash
+      - name: Publish only an explicitly versioned commit
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           FILE="app/build.gradle.kts"
+
+          # Ordinary app changes must never silently increment the app version.
+          if ! git diff-tree --no-commit-id --name-only -r "$RELEASE_SHA" | grep -Fxq "$FILE"; then
+            echo "No app version file change in this commit; no production release will be created."
+            exit 0
+          fi
+
           CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$FILE" | head -n1)"
           NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$FILE" | head -n1)"
           test -n "$CODE" && test -n "$NAME"
-          IFS=. read -r MAJOR MINOR PATCH <<< "$NAME"
-          [[ "$MAJOR" =~ ^[0-9]+$ && "$MINOR" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]] || {
-            echo "::error::versionName must use MAJOR.MINOR.PATCH format"; exit 1;
-          }
-          NEXT_CODE=$((CODE + 1))
-          NEXT_NAME="$MAJOR.$MINOR.$((PATCH + 1))"
-          sed -i -E "s/^([[:space:]]*versionCode[[:space:]]*=[[:space:]]*)[0-9]+/\\1$NEXT_CODE/" "$FILE"
-          sed -i -E "s/^([[:space:]]*versionName[[:space:]]*=[[:space:]]*)\"[^\"]+\"/\\1\"$NEXT_NAME\"/" "$FILE"
-          grep -q "versionCode = $NEXT_CODE" "$FILE"
-          grep -q "versionName = \"$NEXT_NAME\"" "$FILE"
-          echo "version_code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
-          echo "version_name=$NEXT_NAME" >> "$GITHUB_OUTPUT"
-          echo "tag=v$NEXT_NAME" >> "$GITHUB_OUTPUT"
+          [[ "$CODE" =~ ^[0-9]+$ ]]
+          [[ "$NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$NAME"
 
-      - name: Commit version and create release tag
-        env:
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          git add app/build.gradle.kts
-          git commit -m "chore(release): prepare $TAG [skip ci]"
-          git push origin HEAD:main
-          git tag "$TAG"
-          git push origin "$TAG"
+          # Prevent replacing an existing production release/tag.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Release tag $TAG already exists. Choose a new versionName and versionCode."
+            exit 1
+          fi
 
-      - name: Start signed release workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          gh workflow run android-release.yml --repo "$GITHUB_REPOSITORY" \
-            --ref main --field "tag=$TAG" --field "mandatory=false"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" "$RELEASE_SHA" -m "PeopleHub $NAME (versionCode $CODE)"
+          git push origin "refs/tags/$TAG"
+          echo "Pushed $TAG for versionCode $CODE. Android Signed Release will build and publish the APK."
