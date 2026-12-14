@@ -265,5 +265,6 @@ Deno.serve(async (req: Request) => {
     for (const item of reactions ?? []) counts[item.reaction] = (counts[item.reaction] ?? 0) + 1;
     return json(200, { post_id: postId, my_reaction: selected, counts });
   }
-\n  return json(400, { error: "Unsupported action." });
+
+  return json(400, { error: "Unsupported action." });
 });
