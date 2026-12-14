@@ -34,6 +34,17 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Verify resolved R8 dependency
+        run: |
+          set -euo pipefail
+          gradle --no-daemon buildEnvironment | tee "$RUNNER_TEMP/build-environment.txt"
+          grep -E 'com\\.android\\.tools:r8:9\\.1\\.29([[:space:]]|$)' "$RUNNER_TEMP/build-environment.txt" || {
+            echo "::error::R8 9.1.29 was not found in the resolved buildscript classpath."
+            grep -E 'com\\.android\\.tools:r8:' "$RUNNER_TEMP/build-environment.txt" || true
+            exit 1
+          }
+          echo "Confirmed resolved R8 version: 9.1.29"
+
       - name: Decode and validate release keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
