@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { validatePost, validateProfileUpdates } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
@@ -105,23 +106,9 @@ Deno.serve(async (req: Request) => {
   if (!currentProfile) return json(404, { error: "PeopleHub profile not found." });
 
   if (action === "profile_update") {
-    const allowed = ["display_name", "bio", "username"] as const;
-    const updates: Record<string, string> = {};
-    for (const key of allowed) {
-      if (Object.prototype.hasOwnProperty.call(input, key)) {
-        if (typeof input[key] !== "string") return json(400, { error: `${key} must be text.` });
-        const value = (input[key] as string).trim();
-        const max = key === "bio" ? 160 : key === "username" ? 30 : 80;
-        if (value.length > max || (key !== "bio" && value.length === 0)) {
-          return json(400, { error: `${key} has an invalid length.` });
-        }
-        if (key === "username" && !/^[a-zA-Z0-9_.]+$/.test(value)) {
-          return json(400, { error: "Username may contain only letters, numbers, underscores, and periods." });
-        }
-        updates[key] = value;
-      }
-    }
-    if (Object.keys(updates).length === 0) return json(400, { error: "No supported profile fields were supplied." });
+    const validation = validateProfileUpdates(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const updates: Record<string, string> = { ...validation.updates };
     updates.updated_at = new Date().toISOString();
     const { data: updated, error } = await admin.from("profiles").update(updates)
       .eq("id", currentProfile.id).eq("firebase_uid", uid).select(PROFILE_FIELDS).single();
@@ -135,12 +122,9 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "post_create") {
-    const body = typeof input.body === "string" ? input.body.trim() : "";
-    const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
-    if (!body || body.length > 5000) return json(400, { error: "Post text must be between 1 and 5000 characters." });
-    if (visibility !== "public" && visibility !== "friends") {
-      return json(400, { error: "Post visibility must be public or friends." });
-    }
+    const validation = validatePost(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const { body, visibility } = validation;
     const { data: created, error } = await admin.from("posts")
       .insert({ author_id: currentProfile.id, body, visibility })
       .select(POST_FIELDS).single();
