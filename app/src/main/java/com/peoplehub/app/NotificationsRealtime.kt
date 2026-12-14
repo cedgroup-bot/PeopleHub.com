@@ -1,6 +1,5 @@
 package com.peoplehub.app
 
-import io.github.jan.supabase.realtime.FilterOperator
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
@@ -18,11 +17,11 @@ object NotificationsRealtime {
         scope.launch {
             val channel = SupabaseClientProvider.client.realtime.channel(
                 "peoplehub-notifications-$profileId"
-            )
+            ) {}
 
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "notifications"
-                filter("user_id", FilterOperator.EQ, profileId)
+                filter = "user_id=eq.$profileId"
             }
 
             inserts.onEach { onChange() }.launchIn(this)
