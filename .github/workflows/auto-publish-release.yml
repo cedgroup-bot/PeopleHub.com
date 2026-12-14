@@ -29,8 +29,8 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-          token: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
-
+          # Checkout the source repository with the workflow's GITHUB_TOKEN.
+          # PEOPLEHUB_RELEASES_TOKEN may be scoped only to the release repository.
       - name: Validate explicit version and tag
         id: version
         shell: bash
