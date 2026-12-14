@@ -349,6 +349,15 @@ class MainActivity : Activity() {
             setPadding(0, dp(15), 0, dp(13))
             setLineSpacing(dp(2).toFloat(), 1f)
         })
+        val reactionCounts = post.optJSONObject("reaction_counts") ?: JSONObject()
+        var totalReactions = 0
+        val reactionKeys = reactionCounts.keys()
+        while (reactionKeys.hasNext()) totalReactions += reactionCounts.optInt(reactionKeys.next(), 0)
+        val commentCount = post.optInt("comment_count", 0)
+        card.addView(label(
+            "$totalReactions reactions  ·  $commentCount comments",
+            12, muted
+        ).apply { setPadding(0, dp(2), 0, dp(10)) })
         card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
         val postId = post.optString("id")
