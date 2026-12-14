@@ -278,6 +278,7 @@ Deno.serve(async (req: Request) => {
 
   if (action === "page_feed_read" || action === "group_feed_read") {
     const isPage = action === "page_feed_read";
+    let isPrivateGroup = false;
     const id = typeof input.destination_id === "string" ? input.destination_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
       return json(400, { error: "A valid destination_id is required." });
@@ -291,6 +292,7 @@ Deno.serve(async (req: Request) => {
       if (groupError) return json(500, { error: "Could not load this Group." });
       if (!group) return json(404, { error: "Group not found." });
       if (group.privacy === "private") {
+        isPrivateGroup = true;
         const { data: membership, error } = await admin.from("group_members").select("id")
           .eq("group_id", id).eq("user_id", currentProfile.id).eq("status", "active").maybeSingle();
         if (error) return json(500, { error: "Could not verify Group membership." });
@@ -305,7 +307,7 @@ Deno.serve(async (req: Request) => {
     // Public destination feeds still respect each post author's audience.
     // Private Group members can see posts shared inside their private Group.
     let visiblePosts = posts ?? [];
-    if (isPage || (await admin.from("groups").select("privacy").eq("id", id).maybeSingle()).data?.privacy !== "private") {
+    if (isPage || !isPrivateGroup) {
       const filtered: Record<string, unknown>[] = [];
       for (const post of visiblePosts) {
         try {
