@@ -25,10 +25,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** GitHub Releases updater. Release notes must include versionCode: N and mandatory: true|false. */
 object GitHubReleaseUpdater {
-    private const val RELEASE_API = "https://api.github.com/repos/cedgroup-bot/PeopleHub-Releases/releases?per_page=30"
+    private const val RELEASE_API = "https://api.github.com/repos/cedgroup-bot/PeopleHub-Releases/releases?per_page=10"
     private const val APK_ASSET = "PeopleHub.apk"
     private const val PREFS = "peoplehub_update_prefs"
     private const val KEY_DISMISSED = "dismissed_version"
@@ -38,22 +39,27 @@ object GitHubReleaseUpdater {
     private val mainHandler = Handler(Looper.getMainLooper())
     // Prevent duplicate dynamic receivers when check()/onResume() repeatedly reconcile one active download.
     private val completionReceivers = ConcurrentHashMap<Long, BroadcastReceiver>()
+    // MainActivity and AuthActivity can both request a check during lifecycle transitions.
+    // Only one network request may run at a time; this prevents duplicate dialogs and wasted API calls.
+    private val checkInFlight = AtomicBoolean(false)
 
     fun check(context: Context, force: Boolean = false) {
-        recoverDownload(context)
+        recoverDownload(context.applicationContext)
+        if (!checkInFlight.compareAndSet(false, true)) return
+        val appContext = context.applicationContext
         Thread {
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10000
-                    readTimeout = 10000
+                    connectTimeout = 6000
+                    readTimeout = 6000
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "PeopleHub-Android-Updater")
                     setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
                 if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                    if (force) showCheckMessage(context, "Couldn't check for updates. Please check your internet connection and try again.")
+                    if (force) showCheckMessage(appContext, "Couldn't check for updates. Please check your internet connection and try again.")
                     return@Thread
                 }
                 val releases = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
@@ -115,6 +121,7 @@ object GitHubReleaseUpdater {
                 // Automatic update checks fail softly and never block normal app startup.
             } finally {
                 connection?.disconnect()
+                checkInFlight.set(false)
             }
         }.start()
     }
@@ -206,7 +213,8 @@ object GitHubReleaseUpdater {
                             DownloadManager.STATUS_FAILED -> {
                                 dialog.dismiss()
                                 clearDownload(context)
-                                showError(context, "Download failed. Please try again.")
+                                manager.remove(id)
+                                showError(context, "Download failed. Check your connection or available storage, then try again.")
                                 return
                             }
                         }
@@ -253,7 +261,7 @@ object GitHubReleaseUpdater {
                 if (!cursor.moveToFirst()) { clearDownload(context); return }
                 when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
                     DownloadManager.STATUS_SUCCESSFUL -> completeDownload(context, manager, id)
-                    DownloadManager.STATUS_FAILED -> clearDownload(context)
+                    DownloadManager.STATUS_FAILED -> { clearDownload(context); manager.remove(id) }
                     DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING -> {
                         // Dynamic receivers are lost when Android kills the app process.
                         // Re-register on the next launch so an in-flight download can finish installation.
