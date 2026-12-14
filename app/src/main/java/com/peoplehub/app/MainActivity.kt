@@ -509,24 +509,84 @@ class MainActivity : Activity() {
     }
 
     private fun friends() {
-        heading("Friends", "Requests and suggestions")
-        section(label("Friend requests", 19, ink, true), Color.WHITE)
-        repeat(2) { personRow("Friend request", "Confirm", "Delete") }
-        section(label("People you may know", 19, ink, true), Color.WHITE, 8)
-        repeat(3) { personRow("PeopleHub member", "Add friend", "Remove") }
+        heading("Friends", "Find people, manage requests, and connect.")
+        val searchField = EditText(this).apply { hint = "Search by name or username"; setSingleLine(true) }
+        section(searchField, Color.WHITE, 8)
+        section(actionButton("Search people") {
+            val query = searchField.text.toString().trim()
+            if (query.length < 2) Toast.makeText(this, "Enter at least two characters.", Toast.LENGTH_SHORT).show()
+            else runFriendSearch(query)
+        }, Color.WHITE, 1)
+        section(actionButton("Refresh friends and requests") { loadFriendScreen() }, Color.WHITE, 8)
+        loadFriendScreen()
     }
 
-    private fun personRow(name: String, primary: String, secondary: String) {
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(10)); setBackgroundColor(Color.WHITE) }
-        row.addView(circle(62), LinearLayout.LayoutParams(dp(62), dp(62)))
-        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        details.addView(label(name, 15, ink, true))
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(smallButton(primary).apply { setOnClickListener { Toast.makeText(this@MainActivity, if (primary == "Confirm") "Friend request action needs the live friends service." else "Friend discovery needs the live friends service.", Toast.LENGTH_LONG).show() } }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        buttons.addView(smallButton(secondary).apply { setOnClickListener { Toast.makeText(this@MainActivity, "Friend list changes need the live friends service.", Toast.LENGTH_LONG).show() } }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
-        details.addView(buttons)
+    private fun loadFriendScreen() {
+        Thread {
+            try {
+                val requests = FriendRepository.incomingRequests()
+                val friends = FriendRepository.friends()
+                runOnUiThread {
+                    section(label("Friend requests (" + requests.size + ")", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
+                    requests.forEach { item ->
+                        val person = item.optJSONObject("profile") ?: return@forEach
+                        friendRow(person, "Accept") {
+                            Thread { try { FriendRepository.accept(item.optString("request_id")); runOnUiThread { loadFriendScreen() } }
+                                catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Action failed.", Toast.LENGTH_LONG).show() } } }.start()
+                        }
+                    }
+                    section(label("Your friends (" + friends.size + ")", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
+                    friends.forEach { item ->
+                        val person = item.optJSONObject("profile") ?: return@forEach
+                        friendRow(person, "Remove") {
+                            Thread { try { FriendRepository.remove(item.optString("friendship_id")); runOnUiThread { loadFriendScreen() } }
+                                catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Action failed.", Toast.LENGTH_LONG).show() } } }.start()
+                        }
+                    }
+                    if (requests.isEmpty() && friends.isEmpty()) section(label("No friends or pending requests yet. Search members above to connect.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                }
+            } catch (error: Exception) {
+                runOnUiThread { section(label(error.message ?: "Could not load friends.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8) }
+            }
+        }.start()
+    }
+
+    private fun runFriendSearch(query: String) {
+        Thread {
+            try {
+                val result = FriendRepository.search(query)
+                runOnUiThread {
+                    page.removeAllViews()
+                    heading("Search results", "Members matching your search.")
+                    section(actionButton("Back to Friends") { open("Friends") }, Color.WHITE, 8)
+                    if (result.isEmpty()) section(label("No matching members found.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    result.forEach { person ->
+                        val status = person.optString("friendship_status")
+                        val direction = person.optString("request_direction")
+                        val action = when { status == "accepted" -> "Friends"; status == "pending" && direction == "incoming" -> "Accept"; status == "pending" -> "Requested"; else -> "Add friend" }
+                        friendRow(person, action) {
+                            if (action == "Add friend" || action == "Accept") Thread {
+                                try {
+                                    if (action == "Accept") FriendRepository.sendRequest(person.optString("id")) else FriendRepository.sendRequest(person.optString("id"))
+                                    runOnUiThread { Toast.makeText(this, "Friend relationship updated.", Toast.LENGTH_SHORT).show(); open("Friends") }
+                                } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Action failed.", Toast.LENGTH_LONG).show() } }
+                            }.start()
+                        }
+                    }
+                }
+            } catch (error: Exception) { runOnUiThread { Toast.makeText(this, error.message ?: "Search failed.", Toast.LENGTH_LONG).show() } }
+        }.start()
+    }
+
+    private fun friendRow(person: JSONObject, action: String, onAction: () -> Unit) {
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); setBackgroundColor(Color.WHITE) }
+        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
+        details.addView(label(person.optString("display_name", "PeopleHub member"), 15, ink, true))
+        person.optString("username").takeIf { it.isNotBlank() }?.let { details.addView(label("@" + it, 12, muted)) }
+        details.addView(smallButton(action).apply { setOnClickListener { onAction() } }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(5) })
+        row.addView(circle(54), LinearLayout.LayoutParams(dp(54), dp(54)))
         row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-        page.addView(row)
+        section(row, Color.WHITE, 1)
     }
 
     private fun channels() {
