@@ -305,12 +305,17 @@ object GitHubReleaseUpdater {
         install(context, Uri.parse(saved))
     }
 
+    /**
+     * Stage the verified APK in Android's PackageInstaller session.
+     * Android owns the final approval/install UI; PeopleHub never attempts to bypass it.
+     */
     private fun install(context: Context, uri: Uri) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_PENDING_INSTALL_URI, uri.toString()).apply()
             AlertDialog.Builder(context).setTitle("Allow APK installation")
-                .setMessage("Android needs permission for PeopleHub to install its downloaded update.")
+                .setMessage("Allow PeopleHub to install its update. Android may still ask you to confirm the installation.")
                 .setPositiveButton("Open settings") { _, _ ->
                     context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                         data = Uri.parse("package:" + context.packageName)
@@ -319,35 +324,46 @@ object GitHubReleaseUpdater {
                 }.setNegativeButton("Cancel", null).show()
             return
         }
+
         try {
-            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+            val packageInstaller = context.packageManager.packageInstaller
+            val params = android.content.pm.PackageInstaller.SessionParams(
+                android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            ).apply {
+                setAppPackageName(context.packageName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // Be explicit: Android must request user action when its policy requires it.
+                    setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+                }
+            }
+            val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            if (size > 0L) params.setSize(size)
+
+            val sessionId = packageInstaller.createSession(params)
+            packageInstaller.openSession(sessionId).use { session ->
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    session.openWrite(APK_ASSET, 0, if (size > 0L) size else -1L).use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                        session.fsync(output)
+                    }
+                } ?: throw IllegalStateException("Unable to open the verified APK content.")
+                val callbackIntent = Intent(context, PackageInstallStatusReceiver::class.java)
+                    .setAction(PackageInstallStatusReceiver.ACTION_INSTALL_STATUS)
+                    .putExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, sessionId)
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    callbackIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                session.commit(pendingIntent.intentSender)
+            }
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_PENDING_INSTALL_URI).apply()
         } catch (_: Exception) {
-            // Keep the downloaded APK available and let the user retry from inside PeopleHub.
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_PENDING_INSTALL_URI, uri.toString()).apply()
-            val activity = context as? Activity
-            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
-                AlertDialog.Builder(activity)
-                    .setTitle("Update not started")
-                    .setMessage("Android could not open the installer. Your downloaded update is still saved.")
-                    .setPositiveButton("Try again") { _, _ ->
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                            activity.packageManager.canRequestPackageInstalls()) {
-                            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                                .remove(KEY_PENDING_INSTALL_URI).apply()
-                            install(activity, uri)
-                        } else {
-                            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                                data = Uri.parse("package:" + activity.packageName)
-                            })
-                        }
-                    }
-                    .setNegativeButton("Later", null)
-                    .show()
-            }
+            showError(context, "Android couldn't start the in-app update session. The verified update is saved; try again.")
         }
     }
 
