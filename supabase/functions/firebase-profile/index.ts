@@ -24,7 +24,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
+
+async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any, profileId: string) {
+  if (!post || post.deleted_at) return false;
+  if (post.author_id === profileId || post.visibility === "public") return true;
+  if (post.visibility !== "friends") return false;
+  const { data, error } = await admin.from("friendships").select("id")
+    .eq("status", "accepted")
+    .or(`and(requester_id.eq.${profileId},addressee_id.eq.${post.author_id}),and(requester_id.eq.${post.author_id},addressee_id.eq.${profileId})`)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+\nasync function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
   return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
 }
 
@@ -171,5 +183,86 @@ Deno.serve(async (req: Request) => {
     return json(200, { posts: feed });
   }
 
-  return json(400, { error: "Unsupported action." });
+
+  if (action === "comment_read" || action === "comment_create" || action === "comment_delete") {
+    const postId = typeof input.post_id === "string" ? input.post_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(postId)) {
+      return json(400, { error: "A valid post_id is required." });
+    }
+    const { data: post, error: postError } = await admin.from("posts")
+      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+    if (postError) return json(500, { error: "Could not load the post." });
+    let allowed = false;
+    try { allowed = await canViewPost(admin, post, currentProfile.id); }
+    catch (error) { console.error("Post access check failed", error); return json(500, { error: "Could not verify post access." }); }
+    if (!allowed) return json(404, { error: "Post not found." });
+
+    if (action === "comment_read") {
+      const { data, error } = await admin.from("post_comments")
+        .select("id,post_id,author_id,body,created_at,profiles:author_id(display_name,username,avatar_url)")
+        .eq("post_id", postId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
+      if (error) { console.error("Comment read failed", error.code); return json(500, { error: "Could not load comments." }); }
+      return json(200, { comments: data ?? [] });
+    }
+
+    if (action === "comment_create") {
+      const validation = validateComment(input);
+      if (!validation.ok) return json(400, { error: validation.error });
+      const { data, error } = await admin.from("post_comments")
+        .insert({ post_id: postId, author_id: currentProfile.id, body: validation.body })
+        .select("id,post_id,author_id,body,created_at").single();
+      if (error || !data) { console.error("Comment create failed", error?.code ?? "unknown"); return json(500, { error: "Could not publish comment." }); }
+      return json(201, { comment: data });
+    }
+
+    const commentId = typeof input.comment_id === "string" ? input.comment_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(commentId)) {
+      return json(400, { error: "A valid comment_id is required." });
+    }
+    const { data: removed, error } = await admin.from("post_comments").update({ deleted_at: new Date().toISOString() })
+      .eq("id", commentId).eq("post_id", postId).eq("author_id", currentProfile.id)
+      .is("deleted_at", null).select("id").maybeSingle();
+    if (error) { console.error("Comment delete failed", error.code); return json(500, { error: "Could not delete comment." }); }
+    if (!removed) return json(404, { error: "Comment not found or not owned by you." });
+    return json(200, { deleted: true, comment_id: commentId });
+  }
+
+  if (action === "reaction_toggle") {
+    const postId = typeof input.post_id === "string" ? input.post_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(postId)) {
+      return json(400, { error: "A valid post_id is required." });
+    }
+    const { data: post, error: postError } = await admin.from("posts")
+      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+    if (postError) return json(500, { error: "Could not load the post." });
+    let allowed = false;
+    try { allowed = await canViewPost(admin, post, currentProfile.id); }
+    catch (error) { console.error("Post access check failed", error); return json(500, { error: "Could not verify post access." }); }
+    if (!allowed) return json(404, { error: "Post not found." });
+
+    const validation = validateReaction(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const { data: existing, error: lookupError } = await admin.from("post_reactions")
+      .select("reaction").eq("post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
+    if (lookupError) return json(500, { error: "Could not load your reaction." });
+    let selected: string | null = validation.reaction;
+    if (existing?.reaction === validation.reaction) {
+      const { error } = await admin.from("post_reactions").delete().eq("post_id", postId).eq("user_id", currentProfile.id);
+      if (error) return json(500, { error: "Could not remove your reaction." });
+      selected = null;
+    } else {
+      const { error } = await admin.from("post_reactions").upsert(
+        { post_id: postId, user_id: currentProfile.id, reaction: validation.reaction },
+        { onConflict: "post_id,user_id" },
+      );
+      if (error) return json(500, { error: "Could not save your reaction." });
+    }
+    const { data: reactions, error: countError } = await admin.from("post_reactions")
+      .select("reaction").eq("post_id", postId);
+    if (countError) return json(500, { error: "Reaction saved, but counts could not be loaded." });
+    const counts: Record<string, number> = {};
+    for (const item of reactions ?? []) counts[item.reaction] = (counts[item.reaction] ?? 0) + 1;
+    return json(200, { post_id: postId, my_reaction: selected, counts });
+  }
+\n  return json(400, { error: "Unsupported action." });
 });
