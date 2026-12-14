@@ -101,7 +101,49 @@ Deno.serve(async (req: Request) => {
 
   if (action === "profile_get") {
     if (currentProfile) return json(200, { profile: currentProfile });
-    const email = typeof claims.email === "string" ? claims.email : "";
+    const email = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : "";
+
+    // Preserve existing Supabase-authenticated accounts by linking only an
+    // email-confirmed Supabase user to the already-verified Firebase identity.
+    if (email) {
+      const { data: authUsers, error: authUsersError } = await admin.auth.admin.listUsers({
+        page: 1,
+        perPage: 1000,
+      });
+      if (authUsersError) {
+        console.error("Legacy account lookup failed", authUsersError.message);
+        return json(500, { error: "Could not safely link your existing PeopleHub account." });
+      }
+      const matchingUser = authUsers.users.find((user) =>
+        user.email?.trim().toLowerCase() === email && !!user.email_confirmed_at
+      );
+      if (matchingUser) {
+        const { data: legacyProfile, error: legacyProfileError } = await admin
+          .from("profiles").select(PROFILE_FIELDS).eq("id", matchingUser.id).maybeSingle();
+        if (legacyProfileError) {
+          console.error("Legacy profile lookup failed", legacyProfileError.code);
+          return json(500, { error: "Could not safely link your existing PeopleHub account." });
+        }
+        if (legacyProfile) {
+          if (legacyProfile.firebase_uid && legacyProfile.firebase_uid !== uid) {
+            return json(409, { error: "This PeopleHub account is already linked to another sign-in." });
+          }
+          const { data: linked, error: linkError } = await admin.from("profiles")
+            .update({ firebase_uid: uid, updated_at: new Date().toISOString() })
+            .eq("id", matchingUser.id).is("firebase_uid", null)
+            .select(PROFILE_FIELDS).maybeSingle();
+          if (linkError) {
+            console.error("Legacy account link failed", linkError.code);
+            return json(409, { error: "Could not link this Firebase account to the existing PeopleHub profile." });
+          }
+          if (linked) return json(200, { profile: linked, linked_existing_account: true });
+          const { data: raced } = await resolveProfile(admin, uid);
+          if (raced) return json(200, { profile: raced, linked_existing_account: true });
+          return json(409, { error: "This PeopleHub account changed while it was being linked. Please sign in again." });
+        }
+      }
+    }
+
     const tokenName = typeof claims.name === "string" ? claims.name.trim() : "";
     const displayName = tokenName || email.split("@")[0] || "PeopleHub member";
     const { data: created, error: insertError } = await admin
