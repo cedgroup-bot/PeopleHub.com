@@ -12,8 +12,13 @@ create table if not exists public.videos (
   duration_seconds integer check (duration_seconds is null or duration_seconds >= 0),
   visibility text not null default 'private' check (visibility in ('private', 'public')),
   created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
   constraint videos_owner_path_matches_uid check (storage_path like owner_firebase_uid || '/%')
 );
+
+-- Keep existing installations aligned with the canonical schema.
+alter table public.videos
+  add column if not exists updated_at timestamptz not null default now();
 
 create index if not exists videos_owner_created_at_idx
   on public.videos (owner_firebase_uid, created_at desc);
