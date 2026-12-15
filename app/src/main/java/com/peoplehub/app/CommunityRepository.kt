@@ -27,6 +27,20 @@ object CommunityRepository {
         ProfileRepository.gateway("group_join", JSONObject().put("group_id", groupId))
             .optJSONObject("membership") ?: throw IllegalStateException("PeopleHub did not return the Group membership request.")
 
+    fun pendingGroupMembers(groupId: String): List<JSONObject> {
+        val rows = ProfileRepository.gateway("group_member_requests", JSONObject().put("group_id", groupId))
+            .optJSONArray("requests") ?: JSONArray()
+        return buildList(rows.length()) { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let(::add) }
+    }
+
+    fun decideGroupMember(groupId: String, memberId: String, decision: String): JSONObject {
+        require(decision in setOf("approve", "reject", "ban")) { "Invalid Group membership decision." }
+        return ProfileRepository.gateway(
+            "group_member_decide",
+            JSONObject().put("group_id", groupId).put("member_id", memberId).put("decision", decision)
+        )
+    }
+
     fun repostToPage(postId: String, pageId: String, caption: String = ""): Boolean =
         repost(postId, "page", pageId, caption)
 
