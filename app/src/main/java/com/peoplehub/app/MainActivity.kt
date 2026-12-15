@@ -509,8 +509,10 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.WHITE)
         }
         val author = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val authorProfile = post.optJSONObject("author")
+        val authorAvatar = authorProfile?.optString("avatar_url").orEmpty()
+        if (authorAvatar.startsWith("https://")) author.addView(postMediaImage(authorAvatar), LinearLayout.LayoutParams(dp(44), dp(44)))
+        else author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val authorId = post.optString("author_id")
         val authorName = authorProfile?.optString("display_name")?.takeIf { it.isNotBlank() }
             ?: if (authorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" }
@@ -898,9 +900,13 @@ class MainActivity : Activity() {
 
     private fun profile() {
         heading("Profile", "Your profile, information and posts")
-        page.addView(View(this).apply { background = rounded(pale, 0) }, LinearLayout.LayoutParams(-1, dp(155)))
+        val coverUrl = signedProfile.optString("cover_url")
+        if (coverUrl.startsWith("https://")) page.addView(postMediaImage(coverUrl), LinearLayout.LayoutParams(-1, dp(155)))
+        else page.addView(View(this).apply { background = rounded(pale, 0) }, LinearLayout.LayoutParams(-1, dp(155)))
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)); setBackgroundColor(Color.WHITE) }
-        details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
+        val avatarUrl = signedProfile.optString("avatar_url")
+        if (avatarUrl.startsWith("https://")) details.addView(postMediaImage(avatarUrl), LinearLayout.LayoutParams(dp(90), dp(90)))
+        else details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
         val displayName = signedProfile.optString("display_name").ifBlank { "PeopleHub member" }
         val username = signedProfile.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Set your username"
         val bio = signedProfile.optString("bio").ifBlank { "Add a short bio" }
