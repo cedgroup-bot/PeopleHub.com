@@ -77,6 +77,7 @@ class MainActivity : Activity() {
     private var channelVideosLoading = false
     private var channelVideosError: String? = null
     private val draftPostImages = mutableListOf<Uri>()
+    private val mediaImageExecutor = java.util.concurrent.Executors.newFixedThreadPool(3)
 
     override fun onResume() {
         super.onResume()
@@ -492,7 +493,7 @@ class MainActivity : Activity() {
 
     private fun postMediaImage(url: String): ImageView {
         val image = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(pale); contentDescription = "Post photo"; tag = url }
-        Thread {
+        mediaImageExecutor.execute {
             val bitmap = try {
                 val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 12000; readTimeout = 20000 }
                 try { connection.inputStream.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) } }
