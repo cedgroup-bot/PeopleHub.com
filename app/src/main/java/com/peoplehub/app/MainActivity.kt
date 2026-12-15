@@ -133,7 +133,7 @@ class MainActivity : Activity() {
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
         scroll.addView(page)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(5), dp(4), dp(5), dp(4)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
+        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(7), dp(5), dp(7), dp(5)); setBackgroundColor(Color.WHITE); elevation = dp(10).toFloat() }
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
@@ -185,7 +185,7 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         setPadding(dp(16), 0, dp(8), 0)
         setBackgroundColor(Color.WHITE)
-        elevation = dp(1).toFloat()
+        elevation = dp(3).toFloat()
         addView(label("PeopleHub", 25, teal, true).apply {
             letterSpacing = -0.035f
             includeFontPadding = false
@@ -1781,9 +1781,19 @@ class MainActivity : Activity() {
 
     private fun section(view: View, color: Int, gap: Int = 0) {
         if (gap > 0) page.addView(View(this).apply { setBackgroundColor(canvas) }, LinearLayout.LayoutParams(-1, dp(gap)))
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(color) }
+        // Shared card treatment improves every screen without changing its content or behavior.
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(color, 14)
+            clipToOutline = true
+            elevation = dp(1).toFloat()
+        }
         wrap.addView(view)
-        page.addView(wrap)
+        page.addView(wrap, LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(12)
+            rightMargin = dp(12)
+            bottomMargin = dp(2)
+        })
     }
 
     private fun label(text: String, size: Int, color: Int, bold: Boolean = false) = TextView(this).apply {
@@ -1802,8 +1812,17 @@ class MainActivity : Activity() {
         if (stroke != null) setStroke(dp(1), stroke)
     }
     private fun smallButton(text: String) = Button(this).apply {
-        this.text = text; isAllCaps = false; textSize = 13f; setTextColor(teal); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); includeFontPadding = false
-        background = rounded(softBlue, 8); setPadding(dp(8), 0, dp(8), 0)
+        this.text = text
+        isAllCaps = false
+        textSize = 14f
+        minHeight = dp(44)
+        minWidth = dp(48)
+        setTextColor(teal)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        includeFontPadding = false
+        background = rounded(softBlue, 10)
+        setPadding(dp(14), 0, dp(14), 0)
+        stateListAnimator = null
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
