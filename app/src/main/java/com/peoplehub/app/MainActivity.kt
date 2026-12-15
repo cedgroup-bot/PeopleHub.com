@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private val realtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var notificationsRealtimeStarted = false
     private var profileReady = false
+    private var signedProfile = JSONObject()
     private var feedPosts: List<JSONObject> = emptyList()
     private var feedLoading = false
     private var feedLoaded = false
@@ -103,12 +104,13 @@ class MainActivity : Activity() {
                     finish()
                     return@runOnUiThread
                 }
-                initializeMainUi()
+                initializeMainUi(profileResult.getOrThrow())
             }
         }.start()
     }
 
-    private fun initializeMainUi() {
+    private fun initializeMainUi(profile: JSONObject) {
+        signedProfile = profile
         profileReady = true
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
@@ -730,8 +732,12 @@ class MainActivity : Activity() {
         page.addView(View(this).apply { background = rounded(pale, 0) }, LinearLayout.LayoutParams(-1, dp(155)))
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)); setBackgroundColor(Color.WHITE) }
         details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
-        details.addView(label("Your name", 23, ink, true).apply { setPadding(0, dp(12), 0, dp(4)) })
-        details.addView(label("Add a short bio", 15, muted))
+        val displayName = signedProfile.optString("display_name").ifBlank { "PeopleHub member" }
+        val username = signedProfile.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Set your username"
+        val bio = signedProfile.optString("bio").ifBlank { "Add a short bio" }
+        details.addView(label(displayName, 23, ink, true).apply { setPadding(0, dp(12), 0, dp(4)) })
+        details.addView(label(username, 14, muted))
+        details.addView(label(bio, 15, muted).apply { setPadding(0, dp(5), 0, dp(8)) })
         details.addView(smallButton("Edit profile").apply { setTextColor(Color.WHITE); background = rounded(teal, 8); setOnClickListener { open("Edit profile") } }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14) })
         section(details, Color.WHITE)
         val tabs = LinearLayout(this).apply { setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
@@ -739,7 +745,15 @@ class MainActivity : Activity() {
             tabs.addView(label(t, 15, if (profileTab == t) teal else muted, true).apply { gravity = Gravity.CENTER; setOnClickListener { profileTab = t; render() } }, LinearLayout.LayoutParams(0, dp(42), 1f))
         }
         section(tabs, Color.WHITE, 8)
-        if (profileTab == "Posts") feedPosts.forEach { postCard(it) } else section(label("$profileTab information will appear here.", 15, muted), Color.WHITE)
+        when (profileTab) {
+            "Posts" -> feedPosts.forEach { postCard(it) }
+            "About" -> {
+                infoRow("Name", displayName) { open("Edit profile") }
+                infoRow("Username", username) { open("Edit profile") }
+                infoRow("Bio", bio) { open("Edit profile") }
+            }
+            else -> section(label("Photos from your posts will appear here when photo publishing is connected.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+        }
     }
 
     private fun menu() {
@@ -1356,6 +1370,38 @@ class MainActivity : Activity() {
             title == "Pages" || title == "Groups" -> communityScreen(title)
             title == "Create page" || title == "Create group" -> createCommunityScreen(title)
             title == "Notifications" -> notificationsScreen()
+            title == "Edit profile" -> {
+                val nameField = EditText(this).apply { hint = "Display name"; setText(signedProfile.optString("display_name")); setSingleLine(true) }
+                val usernameField = EditText(this).apply { hint = "Username"; setText(signedProfile.optString("username")); setSingleLine(true) }
+                val bioField = EditText(this).apply { hint = "Bio (160 characters max)"; setText(signedProfile.optString("bio")); minLines = 3; gravity = Gravity.TOP }
+                section(nameField, Color.WHITE, 8)
+                section(usernameField, Color.WHITE, 8)
+                section(bioField, Color.WHITE, 8)
+                section(actionButton("Save profile") {
+                    val name = nameField.text.toString().trim()
+                    val username = usernameField.text.toString().trim()
+                    val bio = bioField.text.toString().trim()
+                    if (name.isEmpty() || username.isEmpty() || name.length > 80 || username.length > 30 || bio.length > 160) {
+                        Toast.makeText(this, "Check display name, username (30 max), and bio (160 max).", Toast.LENGTH_LONG).show()
+                    } else {
+                        Thread {
+                            try {
+                                val updated = ProfileRepository.gateway("profile_update", JSONObject()
+                                    .put("display_name", name).put("username", username).put("bio", bio))
+                                    .optJSONObject("profile") ?: throw IllegalStateException("PeopleHub did not return your updated profile.")
+                                runOnUiThread {
+                                    signedProfile = updated
+                                    selected = "Profile"
+                                    render()
+                                    Toast.makeText(this, "Profile updated.", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (error: Exception) {
+                                runOnUiThread { Toast.makeText(this, error.message ?: "Could not update profile.", Toast.LENGTH_LONG).show() }
+                            }
+                        }.start()
+                    }
+                }, Color.WHITE, 1)
+            }
             title == "Settings" -> {
                 infoRow("Profile", "Edit your profile information") { open("Profile") }
                 infoRow("Security and privacy", "Review account security") { open("Security and privacy") }
