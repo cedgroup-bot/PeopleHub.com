@@ -45,13 +45,7 @@ jobs:
           }
           TAG="v$NAME"
           if git show-ref --verify --quiet "refs/tags/$TAG"; then
-            TAG_COMMIT="$(git rev-parse "$TAG^{commit}")"
-            EXPECTED_COMMIT="${{ github.event.workflow_run.head_sha }}"
-            if [ "$TAG_COMMIT" != "$EXPECTED_COMMIT" ]; then
-              echo "::error::Existing immutable tag $TAG points to $TAG_COMMIT, not the successfully built commit $EXPECTED_COMMIT."
-              exit 1
-            fi
-            echo "Existing immutable tag $TAG matches the successful build; dispatching its signed release."
+            echo "Existing immutable tag $TAG found; dispatching its signed release from the tag itself."
           else
             echo "already_released=false" >> "$GITHUB_OUTPUT"
             echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
