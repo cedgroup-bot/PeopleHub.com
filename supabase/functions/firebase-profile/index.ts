@@ -37,6 +37,22 @@ async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any,
   return (data ?? []).length > 0;
 }
 
+
+/** Attach safe public profile fields to post cards without exposing Firebase identity or email. */
+async function attachPostAuthors(
+  admin: SupabaseClient<any, "public", any>,
+  posts: Array<Record<string, unknown>>,
+): Promise<Array<Record<string, unknown>>> {
+  const authorIds = [...new Set(posts.map((post) => String(post.author_id ?? "")).filter(Boolean))];
+  if (!authorIds.length) return posts;
+  const { data, error } = await admin.from("profiles")
+    .select("id,display_name,username,avatar_url")
+    .in("id", authorIds);
+  if (error) throw error;
+  const byId = new Map((data ?? []).map((profile) => [profile.id, profile]));
+  return posts.map((post) => ({ ...post, author: byId.get(String(post.author_id ?? "")) ?? null }));
+}
+
 async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
   return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
 }
@@ -376,7 +392,12 @@ Deno.serve(async (req: Request) => {
       console.error("Post creation failed", error?.code ?? "unknown");
       return json(500, { error: "Could not publish your post." });
     }
-    return json(201, { post: created });
+    return json(201, { post: { ...created, author: {
+      id: currentProfile.id,
+      display_name: currentProfile.display_name,
+      username: currentProfile.username,
+      avatar_url: currentProfile.avatar_url,
+    } } });
   }
 
   if (action === "page_feed_read" || action === "group_feed_read") {
@@ -422,7 +443,13 @@ Deno.serve(async (req: Request) => {
       }
       visiblePosts = filtered;
     }
-    return json(200, { posts: visiblePosts });
+    try {
+      const enrichedPosts = await attachPostAuthors(admin, visiblePosts as Array<Record<string, unknown>>);
+      return json(200, { posts: enrichedPosts });
+    } catch (authorError) {
+      console.error("Destination post author lookup failed", authorError);
+      return json(500, { error: "Could not load post authors." });
+    }
   }
 
   if (action === "feed_read") {
@@ -525,7 +552,13 @@ Deno.serve(async (req: Request) => {
       my_reaction: myReactions.get(String(post.id)) ?? null,
       comment_count: commentCounts.get(String(post.id)) ?? 0,
     }));
-    return json(200, { posts: enrichedFeed });
+    try {
+      const postsWithAuthors = await attachPostAuthors(admin, enrichedFeed as Array<Record<string, unknown>>);
+      return json(200, { posts: postsWithAuthors });
+    } catch (authorError) {
+      console.error("Feed post author lookup failed", authorError);
+      return json(500, { error: "Could not load post authors." });
+    }
   }
 
 
