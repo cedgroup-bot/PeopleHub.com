@@ -1,41 +1,49 @@
 package com.peoplehub.app
 
-import io.github.jan.supabase.realtime.PostgresAction
-import io.github.jan.supabase.realtime.channel
-import io.github.jan.supabase.realtime.postgresChangeFlow
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Foreground notification listener.
+ * Foreground notification refresh loop.
  *
- * supabase-kt 3.5.0 does not expose the newer Realtime filter DSL.
- * RLS must enforce row access on the server; this client-side check only
- * avoids refreshing the UI for an event belonging to another profile.
+ * Firebase ID tokens are verified by the firebase-profile Edge Function.
+ * Supabase Realtime currently cannot be relied on for Firebase JWTs that do
+ * not carry a Supabase role claim, so this uses the authenticated Edge
+ * Function as a safe near-real-time fallback instead of opening an
+ * unauthenticated Realtime subscription.
  */
 object NotificationsRealtime {
+    private const val POLL_INTERVAL_MS = 30_000L
+
     fun start(profileId: String, scope: CoroutineScope, onChange: () -> Unit) {
         require(profileId.isNotBlank()) { "A profile ID is required for notifications." }
 
         scope.launch {
-            val channel = SupabaseClientProvider.client.channel(
-                "peoplehub-notifications-$profileId"
-            ) {}
+            var previousSnapshot: Set<String>? = null
 
-            val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
-                table = "notifications"
-            }
-
-            inserts
-                .onEach { action ->
-                    val eventProfileId = action.record["user_id"]?.toString()?.trim('"')
-                    if (eventProfileId == profileId) onChange()
+            while (isActive) {
+                runCatching {
+                    NotificationsRepository.loadLatest(100).let { items ->
+                        buildSet {
+                            for (index in 0 until items.length()) {
+                                val item = items.optJSONObject(index) ?: continue
+                                val id = item.optString("id")
+                                if (id.isBlank()) continue
+                                val readAt = if (item.isNull("read_at")) "" else item.optString("read_at")
+                                add("$id:$readAt")
+                            }
+                        }
+                    }
+                }.onSuccess { snapshot ->
+                    val previous = previousSnapshot
+                    if (previous != null && snapshot != previous) onChange()
+                    previousSnapshot = snapshot
                 }
-                .launchIn(this)
 
-            channel.subscribe()
+                delay(POLL_INTERVAL_MS)
+            }
         }
     }
 }
