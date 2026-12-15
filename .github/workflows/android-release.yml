@@ -133,7 +133,7 @@ jobs:
 
           # Enforce monotonic Android versioning before any APK can be published.
           BASELINE_NOTES="$(gh release view "$BASELINE_TAG" --repo "$TARGET_REPO" --json body --jq '.body')"
-          BASELINE_CODE="$(printf '%s\\n' "$BASELINE_NOTES" | sed -nE 's/^[[:space:]]*versionCode:[[:space:]]*([0-9]+).*$/\\1/p' | head -n 1)"
+          BASELINE_CODE="$(printf '%s\n' "$BASELINE_NOTES" | sed -nE 's/^[[:space:]]*versionCode:[[:space:]]*([0-9]+).*$/\1/p' | head -n 1)"
           CANDIDATE_CODE="${{ steps.version.outputs.version_code }}"
           if ! [[ "$BASELINE_CODE" =~ ^[0-9]+$ ]] || ! [[ "$CANDIDATE_CODE" =~ ^[0-9]+$ ]]; then
             echo "::error::Cannot safely compare candidate and production versionCode. Release blocked."
