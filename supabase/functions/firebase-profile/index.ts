@@ -216,12 +216,28 @@ Deno.serve(async (req: Request) => {
     const { data: group, error: groupError } = await admin.from("groups").select("id,privacy").eq("id", groupId).maybeSingle();
     if (groupError) return json(500, { error: "Could not load this Group." });
     if (!group) return json(404, { error: "Group not found." });
+    const { data: existing, error: existingError } = await admin.from("group_members")
+      .select("id,group_id,user_id,role,status,created_at")
+      .eq("group_id", groupId).eq("user_id", currentProfile.id).maybeSingle();
+    if (existingError) return json(500, { error: "Could not check existing Group membership." });
+    if (existing?.status === "banned") return json(403, { error: "You are banned from this Group." });
+    if (existing) return json(200, { membership: existing, existing: true });
     const status = group.privacy === "private" ? "pending" : "active";
     const { data: membership, error } = await admin.from("group_members")
-      .upsert({ group_id: groupId, user_id: currentProfile.id, role: "member", status }, { onConflict: "group_id,user_id" })
+      .insert({ group_id: groupId, user_id: currentProfile.id, role: "member", status })
       .select("id,group_id,user_id,role,status,created_at").single();
-    if (error || !membership) return json(500, { error: "Could not request Group membership." });
-    return json(200, { membership });
+    if (error || !membership) {
+      // A concurrent join may have created the unique membership row. Never
+      // overwrite it: in particular, never turn a banned member into active.
+      const { data: raced, error: raceError } = await admin.from("group_members")
+        .select("id,group_id,user_id,role,status,created_at")
+        .eq("group_id", groupId).eq("user_id", currentProfile.id).maybeSingle();
+      if (raceError) return json(500, { error: "Could not verify Group membership." });
+      if (raced?.status === "banned") return json(403, { error: "You are banned from this Group." });
+      if (raced) return json(200, { membership: raced, existing: true });
+      return json(500, { error: "Could not request Group membership." });
+    }
+    return json(200, { membership, existing: false });
   }
 
   if (action === "page_list") {
@@ -599,11 +615,22 @@ Deno.serve(async (req: Request) => {
     if (friendError) return json(500, { error: "Could not load Story friend access." });
     const friendIds = [...new Set((friendships ?? []).map((f) => f.requester_id === currentProfile.id ? f.addressee_id : f.requester_id))];
     const visibleIds = [...friendIds, currentProfile.id];
-    const { data: stories, error } = await admin.from("stories").select("id,author_id,body,visibility,created_at,expires_at")
-      .gt("expires_at", new Date().toISOString()).is("deleted_at", null)
-      .in("author_id", visibleIds).order("created_at", { ascending: true }).limit(100);
-    if (error) return json(500, { error: "Could not load active Stories." });
-    const filtered = (stories ?? []).filter((story) =>
+    const activeAfter = new Date().toISOString();
+    const storyFields = "id,author_id,body,visibility,created_at,expires_at";
+    const [friendStories, publicStories] = await Promise.all([
+      admin.from("stories").select(storyFields).gt("expires_at", activeAfter).is("deleted_at", null)
+        .in("author_id", visibleIds).order("created_at", { ascending: true }).limit(100),
+      // Public Stories must be queried independently; restricting this query to
+      // friend IDs accidentally hid public Stories from non-friends.
+      admin.from("stories").select(storyFields).eq("visibility", "public")
+        .gt("expires_at", activeAfter).is("deleted_at", null)
+        .order("created_at", { ascending: true }).limit(100),
+    ]);
+    if (friendStories.error || publicStories.error) return json(500, { error: "Could not load active Stories." });
+    const uniqueStories = new Map<string, any>();
+    for (const story of [...(friendStories.data ?? []), ...(publicStories.data ?? [])]) uniqueStories.set(story.id, story);
+    const stories = [...uniqueStories.values()].sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, 100);
+    const filtered = stories.filter((story) =>
       story.author_id === currentProfile.id || story.visibility === "public" || (story.visibility === "friends" && friendIds.includes(story.author_id))
     );
     const result = [];
@@ -772,12 +799,29 @@ Deno.serve(async (req: Request) => {
     if (membershipError) return json(500, { error: "Could not verify conversation access." });
     if (!membership) return json(404, { error: "Conversation not found." });
     if (action === "chat_read") {
-      const { data: messages, error } = await admin.from("chat_messages").select("id,conversation_id,sender_id,body,created_at,edited_at")
-        .eq("conversation_id", conversationId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
+      const beforeCreatedAt = typeof input.before_created_at === "string" ? input.before_created_at : "";
+      const beforeId = typeof input.before_id === "string" ? input.before_id : "";
+      if (beforeCreatedAt && (!Number.isFinite(Date.parse(beforeCreatedAt)) ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(beforeId))) {
+        return json(400, { error: "A valid message pagination cursor is required." });
+      }
+      let messageQuery = admin.from("chat_messages").select("id,conversation_id,sender_id,body,created_at,edited_at")
+        .eq("conversation_id", conversationId).is("deleted_at", null);
+      if (beforeCreatedAt) {
+        const cursorTime = new Date(beforeCreatedAt).toISOString();
+        messageQuery = messageQuery.or(`created_at.lt.${cursorTime},and(created_at.eq.${cursorTime},id.lt.${beforeId})`);
+      }
+      const { data: newestFirst, error } = await messageQuery
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(100);
       if (error) return json(500, { error: "Could not load messages." });
+      const messages = (newestFirst ?? []).reverse();
+      const oldest = messages[0];
+      const nextBefore = messages.length === 100 && oldest
+        ? { created_at: oldest.created_at, id: oldest.id }
+        : null;
       const { error: readError } = await admin.from("chat_participants").update({ last_read_at: new Date().toISOString() }).eq("id", membership.id);
       if (readError) return json(500, { error: "Messages loaded, but read status could not be updated." });
-      return json(200, { messages: messages ?? [] });
+      return json(200, { messages, next_before: nextBefore });
     }
     const body = typeof input.body === "string" ? input.body.trim() : "";
     if (!body || body.length > 4000) return json(400, { error: "Message must be between 1 and 4000 characters." });
