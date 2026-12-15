@@ -39,12 +39,15 @@ class MainActivity : Activity() {
     private var notificationsMenuLabel: TextView? = null
     private val realtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var notificationsRealtimeStarted = false
+    private var profileReady = false
 
     override fun onResume() {
         super.onResume()
         GitHubReleaseUpdater.onHostResume(this)
-        refreshUnreadNotificationsCount()
-        startNotificationsRealtime()
+        if (profileReady) {
+            refreshUnreadNotificationsCount()
+            startNotificationsRealtime()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +57,34 @@ class MainActivity : Activity() {
             finish()
             return
         }
+
+        // MainActivity is the launcher, so enforce profile resolution here too.
+        // Never expose social screens for a Firebase identity without a PeopleHub profile.
+        setContentView(TextView(this).apply {
+            text = "Restoring your PeopleHub session…"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(ink)
+            setBackgroundColor(Color.WHITE)
+        })
+        Thread {
+            val profileResult = runCatching { ProfileRepository.ensureCurrentProfile() }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (profileResult.isFailure) {
+                    startActivity(Intent(this, AuthActivity::class.java).apply {
+                        putExtra("profile_setup_error", profileResult.exceptionOrNull()?.message)
+                    })
+                    finish()
+                    return@runOnUiThread
+                }
+                initializeMainUi()
+            }
+        }.start()
+    }
+
+    private fun initializeMainUi() {
+        profileReady = true
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -68,6 +99,8 @@ class MainActivity : Activity() {
         setContentView(root)
         render()
         GitHubReleaseUpdater.check(this)
+        refreshUnreadNotificationsCount()
+        startNotificationsRealtime()
     }
 
     private fun header(): View = LinearLayout(this).apply {
