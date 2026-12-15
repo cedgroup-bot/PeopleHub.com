@@ -2,7 +2,7 @@ name: Android Debug Build
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feat/notifications-android-data ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -22,12 +22,27 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Build debug APK with diagnostic capture
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace --info assembleDebug 2>&1 | tee gradle-build.log
+      - name: Print failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f gradle-build.log ]]; then
+            echo "::group::Gradle failure diagnostics (last 500 lines)"
+            tail -n 500 gradle-build.log
+            echo "::endgroup::"
+          else
+            echo "::error::Gradle output file was not created."
+          fi
       # Artifact uploads are paused because this repository's GitHub Actions
       # artifact-storage quota is exhausted. The signed production APK is
       # published independently to cedgroup-bot/PeopleHub-Releases.
       - name: Explain debug artifact availability
+        if: success()
         run: |
           echo "::notice::Debug APK compilation completed. GitHub Actions artifact upload is paused until repository artifact storage is available again."
-          echo "::notice::Use the signed production APK from https://github.com/cedgroup-bot/PeopleHub-Releases/releases for device installation.";
+          echo "::notice::Use the signed production APK from https://github.com/cedgroup-bot/PeopleHub-Releases/releases for device installation."
