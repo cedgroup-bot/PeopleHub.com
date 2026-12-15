@@ -49,6 +49,14 @@ jobs:
           echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+          # Serialize release attempts: queued or running signed-release jobs already own this version lane.
+          ACTIVE_RELEASES="$(gh run list --workflow android-release.yml --limit 20 --json databaseId,status,event --jq '[.[] | select(.event == "workflow_dispatch" and (.status == "queued" or .status == "in_progress"))] | length')"
+          if (( ACTIVE_RELEASES > 0 )); then
+            echo "release_needed=false" >> "$GITHUB_OUTPUT"
+            echo "A signed-release workflow is already queued or running; skipping duplicate dispatch."
+            exit 0
+          fi
+
           # Do not dispatch a duplicate release if this version is already published.
           if gh release view "$TAG" --repo cedgroup-bot/PeopleHub-Releases >/dev/null 2>&1; then
             echo "release_needed=false" >> "$GITHUB_OUTPUT"
