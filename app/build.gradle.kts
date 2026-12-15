@@ -10,12 +10,12 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        // Firebase Authentication 25.0.0 requires Android API 24 or newer.
-        minSdk = 24
+        // Firebase Authentication 24.0.1 supports Android API 23 (Android 6.0).
+        minSdk = 23
         targetSdk = 35
         // Increment versionCode for every installable production update.
-        versionCode = 47
-        versionName = "1.0.46"
+        versionCode = 48
+        versionName = "1.0.47"
         buildConfigField("String", "SUPABASE_URL", "\"https://wzhfgroslejvwlyqhkxj.supabase.co\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_KRCvDwVXr1p6qD1ASuUzDg_CCvBAVdH\"")
     }
@@ -60,7 +60,7 @@ kotlin {
 }
 
 dependencies {
-    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))
     implementation("com.google.firebase:firebase-auth")
 
     implementation(platform("io.github.jan-tennert.supabase:bom:3.5.0"))
