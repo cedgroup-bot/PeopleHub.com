@@ -6,7 +6,6 @@ import android.provider.OpenableColumns
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 
 /** Profile and cover photo uploads using Firebase-verified, short-lived Supabase grants. */
 object ProfileMediaRepository {
@@ -37,14 +36,14 @@ object ProfileMediaRepository {
             val resolved = if (signedUrl.startsWith("https://") || signedUrl.startsWith("http://")) signedUrl
                 else BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1" +
                     (if (signedUrl.startsWith("/")) signedUrl else "/$signedUrl")
-            val separator = if (resolved.contains("?")) "&" else "?"
-            val uploadUrl = resolved + separator + "token=" + URLEncoder.encode(token, "UTF-8")
-            val connection = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "PUT"
+            // Supabase's signedUrl already contains the upload token; do not append it twice.
+            val connection = (URL(resolved).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
                 connectTimeout = 20000
                 readTimeout = 90000
                 doOutput = true
                 setRequestProperty("Content-Type", mime)
+                setRequestProperty("x-upsert", "false")
             }
             try {
                 resolver.openInputStream(uri)?.use { input ->
