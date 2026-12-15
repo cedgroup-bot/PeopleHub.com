@@ -15,8 +15,9 @@ object FeedRepository {
         return buildList(posts.length()) { for (i in 0 until posts.length()) posts.optJSONObject(i)?.let(::add) }
     }
 
-    fun createPost(body: String, visibility: String = "friends", destinationType: String = "profile", destinationId: String? = null): JSONObject {
+    fun createPost(body: String, visibility: String = "friends", destinationType: String = "profile", destinationId: String? = null, mediaPaths: List<String> = emptyList()): JSONObject {
         val payload = JSONObject().put("body", body).put("visibility", visibility).put("destination_type", destinationType)
+            .put("media_paths", JSONArray(mediaPaths))
         if (!destinationId.isNullOrBlank()) payload.put("destination_id", destinationId)
         return ProfileRepository.gateway("post_create", payload).optJSONObject("post")
             ?: throw IllegalStateException("PeopleHub did not return the published post.")
