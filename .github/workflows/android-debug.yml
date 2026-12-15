@@ -22,12 +22,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
-      - name: Build debug APK with diagnostic capture
+      - name: Run unit tests and build debug APK with diagnostic capture
         shell: bash
         run: |
           set -o pipefail
           {
-            echo '## Android debug build diagnostics'
+            echo '## Android verification diagnostics'
             echo
             echo "- Commit: $(git rev-parse --short HEAD)"
             echo '- Java:'
@@ -37,18 +37,18 @@ jobs:
             gradle --version | head -n 8
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          gradle --no-daemon --stacktrace --info assembleDebug 2>&1 | tee gradle-build.log
+          gradle --no-daemon --stacktrace --info testDebugUnitTest assembleDebug 2>&1 | tee gradle-build.log
       - name: Publish failure diagnostics to step summary
         if: failure()
         shell: bash
         run: |
           {
             echo
-            echo '### Build failure details'
+            echo '### Verification failure details'
             if [[ -f gradle-build.log ]]; then
               echo '#### Gradle failure markers'
               echo '~~~text'
-              grep -n -E -C 3 '(^e: | error:|What went wrong:|Execution failed for task|FAILURE: Build failed|Could not resolve|Could not find|Unresolved reference|Compilation error)' gradle-build.log | tail -n 180 || true
+              grep -n -E -C 3 '(^e: | error:|What went wrong:|Execution failed for task|FAILURE: Build failed|Could not resolve|Could not find|Unresolved reference|Compilation error|tests? failed)' gradle-build.log | tail -n 180 || true
               echo '~~~'
               echo
               echo '#### Final Gradle output (last 100 lines)'
@@ -60,7 +60,7 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ -f gradle-build.log ]]; then
-            echo '::group::Gradle failure diagnostics (last 300 lines)'
+            echo '::group::Gradle verification diagnostics (last 300 lines)'
             tail -n 300 gradle-build.log
             echo '::endgroup::'
           fi
@@ -70,7 +70,7 @@ jobs:
       - name: Explain debug artifact availability
         if: success()
         run: |
-          echo '## Build result' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Debug APK compilation completed successfully.' >> "$GITHUB_STEP_SUMMARY"
+          echo '## Verification result' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Android unit-test task and debug APK compilation completed successfully.' >> "$GITHUB_STEP_SUMMARY"
           echo '::notice::Debug APK compilation completed. GitHub Actions artifact upload is paused until repository artifact storage is available again.'
           echo '::notice::Use the signed production APK from https://github.com/cedgroup-bot/PeopleHub-Releases/releases for device installation.'
