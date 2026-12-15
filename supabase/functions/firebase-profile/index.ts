@@ -410,9 +410,10 @@ Deno.serve(async (req: Request) => {
     for (const path of mediaPaths) {
       const { data: file, error: fileError } = await admin.storage.from("peoplehub-post-media").info(path);
       if (fileError || !file) return json(400, { error: "One of the uploaded photos is missing." });
-      const metadata = isRecord(file.metadata) ? file.metadata : {};
-      const fileSize = Number(metadata.size ?? 0);
-      const fileMime = String(metadata.mimetype ?? metadata.contentType ?? "");
+      const fileInfo = file as unknown as Record<string, unknown>;
+      const metadata = isRecord(fileInfo.metadata) ? fileInfo.metadata : {};
+      const fileSize = Number(fileInfo.size ?? metadata.size ?? 0);
+      const fileMime = String(fileInfo.contentType ?? metadata.mimetype ?? metadata.contentType ?? "");
       if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > 8 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(fileMime)) return json(400, { error: "An uploaded photo has an unsupported format or size." });
     }
     if (destinationType !== "profile") {
