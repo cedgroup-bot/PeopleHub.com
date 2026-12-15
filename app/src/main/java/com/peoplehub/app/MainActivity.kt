@@ -26,7 +26,7 @@ class MainActivity : Activity() {
     private val softBlue = Color.rgb(231, 243, 255)
     private lateinit var page: LinearLayout
     private lateinit var nav: LinearLayout
-    private var selected = "Feed"
+    private var selected = "Home"
     private var channelFilter = "For you"
     private var profileTab = "Posts"
 
@@ -46,12 +46,12 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas); fitsSystemWindows = true }
-        root.addView(header(), LinearLayout.LayoutParams(-1, dp(58)))
+        root.addView(header(), LinearLayout.LayoutParams(-1, dp(64)))
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
         scroll.addView(page)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(5), dp(4), dp(5), dp(4)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
+        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(5), dp(8), dp(5)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
@@ -63,11 +63,20 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         setPadding(dp(16), 0, dp(8), 0)
         setBackgroundColor(Color.WHITE)
-        elevation = dp(1).toFloat()
-        addView(label("PeopleHub", 25, teal, true).apply {
-            letterSpacing = -0.035f
+        elevation = dp(2).toFloat()
+        val brand = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brand.addView(label("PeopleHub", 24, teal, true).apply {
+            letterSpacing = -0.04f
             includeFontPadding = false
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        brand.addView(label("Connect. Share. Belong.", 10, muted).apply {
+            letterSpacing = 0.025f
+            setPadding(0, dp(2), 0, 0)
+        })
+        addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         addView(action("Search", "Search") { open("Search") })
         addView(action("Messages", "Messages") { open("Messenger") })
         addView(action("Menu", "Menu") { open("Menu") })
@@ -76,13 +85,19 @@ class MainActivity : Activity() {
     private fun action(name: String, description: String, click: () -> Unit): View =
         LinearLayout(this).apply {
             gravity = Gravity.CENTER
+            orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
             contentDescription = description
             background = selectableItemBackgroundBorderless()
-            addView(headerGlyph(name), LinearLayout.LayoutParams(dp(24), dp(24)))
+            addView(headerGlyph(name), LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                gravity = Gravity.CENTER
+            })
             setOnClickListener { click() }
-            layoutParams = LinearLayout.LayoutParams(dp(44), -1)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(48)).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                leftMargin = dp(2)
+            }
         }
 
     private fun headerGlyph(name: String): View = object : View(this) {
@@ -122,9 +137,9 @@ class MainActivity : Activity() {
     private fun render() {
         page.removeAllViews()
         when (selected) {
-            "Feed" -> feed()
-            "Friends" -> friends()
-            "Channel" -> channels()
+            "Home" -> feed()
+            "People" -> friends()
+            "Videos" -> channels()
             "Profile" -> profile()
             "Menu" -> menu()
             else -> simpleScreen(selected)
@@ -149,14 +164,36 @@ class MainActivity : Activity() {
     }
 
     private fun feed() {
-        heading("Feed", "Your latest updates from friends and channels.")
-        val composer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
-        composer.addView(circle(48), LinearLayout.LayoutParams(dp(48), dp(48)))
-        val prompt = label("What's on your mind?", 16, muted)
-        prompt.background = rounded(Color.WHITE, 28, Color.LTGRAY)
-        prompt.setPadding(dp(18), dp(12), dp(18), dp(12))
-        composer.addView(prompt, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
+        heading("Home", "Your latest updates from friends and channels.")
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+            setBackgroundColor(Color.WHITE)
+        }
+        val composeTop = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        composeTop.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        val prompt = label("What's on your mind?", 15, muted)
+        prompt.background = rounded(Color.rgb(247, 248, 250), 24)
+        prompt.setPadding(dp(16), dp(13), dp(16), dp(13))
+        composeTop.addView(prompt, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
         prompt.setOnClickListener { open("Create post") }
+        composeTop.setOnClickListener { open("Create post") }
+        composer.addView(composeTop)
+        composer.addView(View(this).apply { setBackgroundColor(divider) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(12) })
+        val composeActions = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        listOf("▧  Photo/video", "☺  Feeling/activity").forEachIndexed { index, actionText ->
+            composeActions.addView(label(actionText, 13, if (index == 0) Color.rgb(45, 155, 90) else Color.rgb(220, 145, 40), true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(5), dp(8), dp(5), dp(8))
+                background = selectableItemBackgroundBorderless()
+                setOnClickListener { open(if (index == 0) "Add photo or video" else "Add feeling") }
+            }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        }
+        composer.addView(composeActions)
         section(composer, Color.WHITE, 8)
         stories()
         repeat(3) { postCard() }
@@ -246,12 +283,32 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
         }
-        listOf("Like", "Comment", "Share").forEach { text ->
-            actions.addView(label(text, 14, muted, true).apply {
+        var liked = false
+        listOf("Like", "Comment", "Share").forEach { actionName ->
+            val actionView = label(actionName, 14, muted, true).apply {
                 gravity = Gravity.CENTER
                 background = selectableItemBackgroundBorderless()
-                setOnClickListener { open(if (text == "Comment") "Comments" else text) }
-            }, LinearLayout.LayoutParams(0, dp(42), 1f))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    when (actionName) {
+                        "Like" -> {
+                            liked = !liked
+                            text = if (liked) "Liked" else "Like"
+                            setTextColor(if (liked) teal else muted)
+                        }
+                        "Comment" -> open("Comments")
+                        "Share" -> {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "Sharing a moment with the PeopleHub community.")
+                            }
+                            startActivity(Intent.createChooser(shareIntent, "Share PeopleHub post"))
+                        }
+                    }
+                }
+            }
+            actions.addView(actionView, LinearLayout.LayoutParams(0, dp(42), 1f))
         }
         card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
         card.addView(actions)
@@ -259,7 +316,7 @@ class MainActivity : Activity() {
     }
 
     private fun friends() {
-        heading("Friends", "Requests and suggestions")
+        heading("People", "Requests and suggestions")
         section(label("Friend requests", 19, ink, true), Color.WHITE)
         repeat(2) { personRow("Friend request", "Confirm", "Delete") }
         section(label("People you may know", 19, ink, true), Color.WHITE, 8)
@@ -280,7 +337,7 @@ class MainActivity : Activity() {
     }
 
     private fun channels() {
-        heading("Channels", "Discover videos and channels from your community.")
+        heading("Videos", "Discover videos and channels from your community.")
         val filters = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(12), dp(8), dp(12)); setBackgroundColor(Color.WHITE) }
         listOf("For you", "Following", "Live", "Saved").forEach { value ->
             filters.addView(label(value, 13, if (channelFilter == value) Color.WHITE else ink, true).apply {
@@ -318,20 +375,78 @@ class MainActivity : Activity() {
     }
 
     private fun menu() {
-        heading("Menu", "Your shortcuts, communities and account settings.")
-        menuGroup("App updates", listOf("Check for updates"))
-        menuGroup("Messages", listOf("Messages"))
-        menuGroup("Your shortcuts", listOf("Pages", "Groups", "Notifications"))
-        menuGroup("Settings and account", listOf("Security and privacy", "Settings", "Log out"))
+        heading("Menu", "Shortcuts and account controls")
+        val account = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setBackgroundColor(Color.WHITE)
+            isClickable = true
+            isFocusable = true
+            background = selectableItemBackgroundBorderless()
+            setOnClickListener { open("Profile") }
+        }
+        account.addView(circle(54), LinearLayout.LayoutParams(dp(54), dp(54)))
+        val accountText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        accountText.addView(label("Your profile", 17, ink, true))
+        accountText.addView(label("View profile and posts", 13, muted).apply { setPadding(0, dp(4), 0, 0) })
+        account.addView(accountText, LinearLayout.LayoutParams(0, -2, 1f))
+        account.addView(label("›", 25, muted))
+        section(account, Color.WHITE, 8)
+        menuGroup("Stay connected", listOf("Messages", "Notifications"))
+        menuGroup("Explore", listOf("Pages", "Groups"))
+        menuGroup("App and account", listOf("Check for updates", "Security and privacy", "Settings", "Log out"))
     }
 
     private fun menuGroup(title: String, items: List<String>) {
-        val group = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(8)); setBackgroundColor(Color.WHITE) }
-        group.addView(label(title, 18, ink, true).apply { setPadding(0, dp(4), 0, dp(10)) })
-        items.forEach { item ->
-            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(15), 0, dp(15)) }
-            row.addView(label(item, 16, ink), LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(label("›", 25, muted))
+        val group = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(13), dp(16), dp(5))
+            setBackgroundColor(Color.WHITE)
+        }
+        group.addView(label(title, 16, muted, true).apply {
+            letterSpacing = 0.015f
+            setPadding(0, dp(3), 0, dp(8))
+        })
+        items.forEachIndexed { index, item ->
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, dp(10))
+                minimumHeight = dp(58)
+                isClickable = true
+                isFocusable = true
+                background = selectableItemBackgroundBorderless()
+            }
+            val tileColor = when (item) {
+                "Check for updates" -> softBlue
+                "Messages" -> Color.rgb(232, 244, 255)
+                "Notifications" -> Color.rgb(255, 242, 225)
+                "Pages" -> Color.rgb(235, 245, 235)
+                "Groups" -> Color.rgb(242, 235, 255)
+                "Security and privacy" -> Color.rgb(255, 237, 237)
+                "Log out" -> Color.rgb(255, 237, 237)
+                else -> pale
+            }
+            val symbol = when (item) {
+                "Check for updates" -> "↻"
+                "Messages" -> "✉"
+                "Notifications" -> "♧"
+                "Pages" -> "▣"
+                "Groups" -> "♙"
+                "Security and privacy" -> "◇"
+                "Settings" -> "⚙"
+                "Log out" -> "↪"
+                else -> "•"
+            }
+            row.addView(label(symbol, 22, if (item == "Log out") Color.rgb(190, 45, 45) else teal, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(tileColor, 12)
+                setPadding(dp(9), dp(7), dp(9), dp(7))
+            }, LinearLayout.LayoutParams(dp(42), dp(42)))
+            row.addView(label(item, 15, if (item == "Log out") Color.rgb(190, 45, 45) else ink, item == "Log out").apply {
+                setPadding(dp(12), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(label("›", 24, muted))
             row.setOnClickListener {
                 if (item == "Log out") {
                     Thread {
@@ -348,7 +463,10 @@ class MainActivity : Activity() {
                 }
             }
             group.addView(row)
-            group.addView(View(this).apply { setBackgroundColor(Color.rgb(225, 230, 229)) }, LinearLayout.LayoutParams(-1, dp(1)))
+            if (index < items.lastIndex) {
+                group.addView(View(this).apply { setBackgroundColor(divider) },
+                    LinearLayout.LayoutParams(-1, dp(1)).apply { leftMargin = dp(54) })
+            }
         }
         section(group, Color.WHITE, 8)
     }
@@ -391,14 +509,14 @@ class MainActivity : Activity() {
             canvas.scale(scale, scale)
             val path = Path()
             when (name) {
-                "Feed" -> {
+                "Home" -> {
                     path.moveTo(3f, 10.5f); path.lineTo(12f, 3f); path.lineTo(21f, 10.5f)
                     path.moveTo(5.5f, 9.5f); path.lineTo(5.5f, 20f); path.lineTo(10f, 20f)
                     path.lineTo(10f, 14f); path.lineTo(14f, 14f); path.lineTo(14f, 20f)
                     path.lineTo(18.5f, 20f); path.lineTo(18.5f, 9.5f)
                     canvas.drawPath(path, paint)
                 }
-                "Friends" -> {
+                "People" -> {
                     canvas.drawCircle(9f, 8f, 3f, paint)
                     canvas.drawCircle(17f, 9f, 2.4f, paint)
                     path.moveTo(3f, 20f); path.cubicTo(3f, 15f, 6f, 13f, 9f, 13f)
@@ -406,7 +524,7 @@ class MainActivity : Activity() {
                     path.moveTo(14f, 14f); path.cubicTo(18f, 13.5f, 21f, 16f, 21f, 20f)
                     canvas.drawPath(path, paint)
                 }
-                "Channel" -> {
+                "Videos" -> {
                     canvas.drawRoundRect(2.5f, 4.5f, 21.5f, 19.5f, 3f, 3f, paint)
                     path.moveTo(10f, 8.5f); path.lineTo(16f, 12f); path.lineTo(10f, 15.5f); path.close()
                     canvas.drawPath(path, paint)
@@ -424,29 +542,27 @@ class MainActivity : Activity() {
 
     private fun buildNav() {
         nav.removeAllViews()
-        listOf("Feed", "Friends", "Channel", "Profile").forEach { tab ->
+        listOf("Home", "People", "Videos", "Profile").forEach { tab ->
             val active = selected == tab
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
-                background = selectableItemBackgroundBorderless()
-                contentDescription = tab
+                background = if (active) rounded(softBlue, 14) else selectableItemBackgroundBorderless()
+                contentDescription = "$tab tab"
                 setOnClickListener { open(tab) }
-                setPadding(0, dp(3), 0, dp(2))
+                setPadding(dp(3), dp(5), dp(3), dp(5))
             }
-            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(25), dp(25)).apply {
                 gravity = Gravity.CENTER
             })
             item.addView(label(tab, 12, if (active) teal else muted, active).apply {
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 letterSpacing = 0f
-            }, LinearLayout.LayoutParams(-1, dp(18)))
-            if (active) item.addView(View(this).apply {
-                setBackgroundColor(teal)
-            }, LinearLayout.LayoutParams(dp(30), dp(3)).apply { topMargin = dp(2) })
+                setPadding(0, dp(3), 0, 0)
+            }, LinearLayout.LayoutParams(-1, dp(20)))
             nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
                 setMargins(dp(2), 0, dp(2), 0)
             })
