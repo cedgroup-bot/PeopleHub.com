@@ -74,6 +74,10 @@ jobs:
 
       - name: Install and cold-start on Android 6.0 (API 23)
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # GitHub-hosted Linux runners do not expose KVM. Android 6's x86
+          # emulator requires explicit TCG software CPU emulation in this environment.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 23
           arch: x86
