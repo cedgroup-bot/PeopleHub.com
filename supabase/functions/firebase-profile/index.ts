@@ -140,6 +140,21 @@ Deno.serve(async (req: Request) => {
     return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token, mime_type: mimeType, max_size_bytes: 8 * 1024 * 1024 });
   }
 
+  if (action === "profile_media_upload_prepare") {
+    const mediaKind = input.media_kind;
+    if (mediaKind !== "avatar" && mediaKind !== "cover") return json(400, { error: "Choose a profile photo or cover photo." });
+    const validation = validatePostMediaUpload(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const storagePath = `${uid}/profile/${mediaKind}/${crypto.randomUUID()}.${validation.extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-profile-media")
+      .createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) {
+      console.error("Profile media upload preparation failed", error?.message);
+      return json(500, { error: "Could not prepare a secure profile photo upload." });
+    }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token });
+  }
+
   if (action === "media_upload_discard") {
     const checked = validatePostMediaPaths(input.media_paths, uid);
     if (!checked.ok) return json(400, { error: checked.error });
@@ -147,6 +162,184 @@ Deno.serve(async (req: Request) => {
     const { error } = await admin.storage.from("peoplehub-post-media").remove(checked.paths);
     if (error) return json(500, { error: "Could not clean up unused uploaded photos." });
     return json(200, { discarded: checked.paths.length });
+  }
+
+  if (action === "profile_media_discard") {
+    const mediaKind = input.media_kind;
+    const storagePath = typeof input.storage_path === "string" ? input.storage_path : "";
+    if ((mediaKind !== "avatar" && mediaKind !== "cover") ||
+        !new RegExp(`^${uid}/profile/${mediaKind}/[0-9a-f-]{36}\\.(jpg|png|webp)import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+
+const PROJECT_ID = "peoplehub-bdc03";
+const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
+const FIREBASE_JWKS = createRemoteJWKSet(
+  new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"),
+);
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Content-Type": "application/json",
+};
+const PROFILE_FIELDS = "id,username,display_name,bio,avatar_url,cover_url,firebase_uid";
+const POST_FIELDS = "id,author_id,body,visibility,page_id,group_id,created_at,updated_at";
+
+function json(status: number, body: Record<string, unknown>) {
+  return new Response(JSON.stringify(body), { status, headers: corsHeaders });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+
+async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any, profileId: string) {
+  if (!post || post.deleted_at) return false;
+  if (post.author_id === profileId || post.visibility === "public") return true;
+  if (post.visibility !== "friends") return false;
+  const { data, error } = await admin.from("friendships").select("id")
+    .eq("status", "accepted")
+    .or(`and(requester_id.eq.${profileId},addressee_id.eq.${post.author_id}),and(requester_id.eq.${post.author_id},addressee_id.eq.${profileId})`)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+
+/** Attach safe public profile fields to post cards without exposing Firebase identity or email. */
+async function attachPostAuthors(
+  admin: SupabaseClient<any, "public", any>,
+  posts: Array<Record<string, unknown>>,
+): Promise<Array<Record<string, unknown>>> {
+  const authorIds = [...new Set(posts.map((post) => String(post.author_id ?? "")).filter(Boolean))];
+  if (!authorIds.length) return posts;
+  const { data, error } = await admin.from("profiles")
+    .select("id,display_name,username,avatar_url")
+    .in("id", authorIds);
+  if (error) throw error;
+  const byId = new Map((data ?? []).map((profile) => [profile.id, profile]));
+  return posts.map((post) => ({ ...post, author: byId.get(String(post.author_id ?? "")) ?? null }));
+}
+
+/** Attach short-lived signed image URLs only after post visibility has been enforced. */
+async function attachPostMedia(admin: SupabaseClient<any, "public", any>, posts: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
+  const ids = posts.map((post) => String(post.id ?? "")).filter(Boolean);
+  if (!ids.length) return posts.map((post) => ({ ...post, media: [] }));
+  const { data: rows, error } = await admin.from("post_media").select("id,post_id,storage_path,media_type,position,created_at").in("post_id", ids).order("position", { ascending: true });
+  if (error) throw error;
+  const byPost = new Map<string, Array<Record<string, unknown>>>();
+  for (const row of rows ?? []) {
+    const bucket = row.media_type === "video" ? "peoplehub-videos" : "peoplehub-post-media";
+    const { data: signed, error: signError } = await admin.storage.from(bucket).createSignedUrl(row.storage_path, 3600);
+    if (signError || !signed?.signedUrl) throw signError ?? new Error("Could not sign post media URL.");
+    const list = byPost.get(row.post_id) ?? []; list.push({ ...row, url: signed.signedUrl }); byPost.set(row.post_id, list);
+  }
+  return posts.map((post) => ({ ...post, media: byPost.get(String(post.id ?? "")) ?? [] }));
+}
+async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
+  return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json(405, { error: "Method not allowed" });
+
+  const authorization = req.headers.get("Authorization") ?? "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) return json(401, { error: "Firebase sign-in is required." });
+
+  let claims;
+  try {
+    const verified = await jwtVerify(match[1], FIREBASE_JWKS, {
+      algorithms: ["RS256"],
+      issuer: ISSUER,
+      audience: PROJECT_ID,
+    });
+    claims = verified.payload;
+  } catch {
+    return json(401, { error: "The Firebase session is invalid or expired." });
+  }
+
+  const uid = typeof claims.sub === "string" ? claims.sub : "";
+  if (!uid || claims.email_verified !== true) {
+    return json(403, { error: "A verified Firebase account is required." });
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) {
+    return json(503, { error: "PeopleHub data service is not configured." });
+  }
+
+  const admin = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  let input: Record<string, unknown>;
+  try {
+    const raw = await req.text();
+    if (raw.length > 16_384) return json(413, { error: "Request is too large." });
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!isRecord(parsed)) return json(400, { error: "A JSON object is required." });
+    input = parsed;
+  } catch {
+    return json(400, { error: "Request body must be valid JSON." });
+  }
+
+  const action = typeof input.action === "string" ? input.action : "profile_get";
+  const { data: profile, error: profileError } = await resolveProfile(admin, uid);
+  if (profileError) {
+    console.error("Profile lookup failed", profileError.code);
+    return json(500, { error: "Could not load the PeopleHub profile." });
+  }
+
+  let currentProfile = profile;
+  if (!currentProfile && action !== "profile_get") {
+    return json(409, { error: "Create your PeopleHub profile before using social features." });
+  }
+
+  if (action === "media_upload_prepare") {
+    const uploadValidation = validatePostMediaUpload(input);
+    if (!uploadValidation.ok) return json(400, { error: uploadValidation.error });
+    const { mimeType, sizeBytes, extension } = uploadValidation;
+    const storagePath = `${uid}/${crypto.randomUUID()}.${extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-post-media").createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) { console.error("Post image upload preparation failed", error?.message); return json(500, { error: "Could not prepare a secure photo upload." }); }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token, mime_type: mimeType, max_size_bytes: 8 * 1024 * 1024 });
+  }
+
+  if (action === "profile_media_upload_prepare") {
+    const mediaKind = input.media_kind;
+    if (mediaKind !== "avatar" && mediaKind !== "cover") return json(400, { error: "Choose a profile photo or cover photo." });
+    const validation = validatePostMediaUpload(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const storagePath = `${uid}/profile/${mediaKind}/${crypto.randomUUID()}.${validation.extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-profile-media")
+      .createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) {
+      console.error("Profile media upload preparation failed", error?.message);
+      return json(500, { error: "Could not prepare a secure profile photo upload." });
+    }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token });
+  }
+
+  if (action === "media_upload_discard") {
+    const checked = validatePostMediaPaths(input.media_paths, uid);
+    if (!checked.ok) return json(400, { error: checked.error });
+    if (!checked.paths.length) return json(200, { discarded: 0 });
+    const { error } = await admin.storage.from("peoplehub-post-media").remove(checked.paths);
+    if (error) return json(500, { error: "Could not clean up unused uploaded photos." });
+    return json(200, { discarded: checked.paths.length });
+  }
+
+, "i").test(storagePath)) {
+      return json(400, { error: "Invalid profile photo cleanup request." });
+    }
+    const { error } = await admin.storage.from("peoplehub-profile-media").remove([storagePath]);
+    if (error) return json(500, { error: "Could not clean up the unused profile photo." });
+    return json(200, { discarded: true });
   }
 
   if (action === "profile_get") {
@@ -225,6 +418,458 @@ Deno.serve(async (req: Request) => {
   }
 
   if (!currentProfile) return json(404, { error: "PeopleHub profile not found." });
+
+  if (action === "profile_media_update") {
+    const mediaKind = input.media_kind;
+    const storagePath = typeof input.storage_path === "string" ? input.storage_path : "";
+    if (mediaKind !== "avatar" && mediaKind !== "cover") return json(400, { error: "Choose a profile photo or cover photo." });
+    if (!new RegExp(`^${uid}/profile/${mediaKind}/[0-9a-f-]{36}\\.(jpg|png|webp)import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+
+const PROJECT_ID = "peoplehub-bdc03";
+const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
+const FIREBASE_JWKS = createRemoteJWKSet(
+  new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"),
+);
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Content-Type": "application/json",
+};
+const PROFILE_FIELDS = "id,username,display_name,bio,avatar_url,cover_url,firebase_uid";
+const POST_FIELDS = "id,author_id,body,visibility,page_id,group_id,created_at,updated_at";
+
+function json(status: number, body: Record<string, unknown>) {
+  return new Response(JSON.stringify(body), { status, headers: corsHeaders });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+
+async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any, profileId: string) {
+  if (!post || post.deleted_at) return false;
+  if (post.author_id === profileId || post.visibility === "public") return true;
+  if (post.visibility !== "friends") return false;
+  const { data, error } = await admin.from("friendships").select("id")
+    .eq("status", "accepted")
+    .or(`and(requester_id.eq.${profileId},addressee_id.eq.${post.author_id}),and(requester_id.eq.${post.author_id},addressee_id.eq.${profileId})`)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+
+/** Attach safe public profile fields to post cards without exposing Firebase identity or email. */
+async function attachPostAuthors(
+  admin: SupabaseClient<any, "public", any>,
+  posts: Array<Record<string, unknown>>,
+): Promise<Array<Record<string, unknown>>> {
+  const authorIds = [...new Set(posts.map((post) => String(post.author_id ?? "")).filter(Boolean))];
+  if (!authorIds.length) return posts;
+  const { data, error } = await admin.from("profiles")
+    .select("id,display_name,username,avatar_url")
+    .in("id", authorIds);
+  if (error) throw error;
+  const byId = new Map((data ?? []).map((profile) => [profile.id, profile]));
+  return posts.map((post) => ({ ...post, author: byId.get(String(post.author_id ?? "")) ?? null }));
+}
+
+/** Attach short-lived signed image URLs only after post visibility has been enforced. */
+async function attachPostMedia(admin: SupabaseClient<any, "public", any>, posts: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
+  const ids = posts.map((post) => String(post.id ?? "")).filter(Boolean);
+  if (!ids.length) return posts.map((post) => ({ ...post, media: [] }));
+  const { data: rows, error } = await admin.from("post_media").select("id,post_id,storage_path,media_type,position,created_at").in("post_id", ids).order("position", { ascending: true });
+  if (error) throw error;
+  const byPost = new Map<string, Array<Record<string, unknown>>>();
+  for (const row of rows ?? []) {
+    const bucket = row.media_type === "video" ? "peoplehub-videos" : "peoplehub-post-media";
+    const { data: signed, error: signError } = await admin.storage.from(bucket).createSignedUrl(row.storage_path, 3600);
+    if (signError || !signed?.signedUrl) throw signError ?? new Error("Could not sign post media URL.");
+    const list = byPost.get(row.post_id) ?? []; list.push({ ...row, url: signed.signedUrl }); byPost.set(row.post_id, list);
+  }
+  return posts.map((post) => ({ ...post, media: byPost.get(String(post.id ?? "")) ?? [] }));
+}
+async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
+  return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json(405, { error: "Method not allowed" });
+
+  const authorization = req.headers.get("Authorization") ?? "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) return json(401, { error: "Firebase sign-in is required." });
+
+  let claims;
+  try {
+    const verified = await jwtVerify(match[1], FIREBASE_JWKS, {
+      algorithms: ["RS256"],
+      issuer: ISSUER,
+      audience: PROJECT_ID,
+    });
+    claims = verified.payload;
+  } catch {
+    return json(401, { error: "The Firebase session is invalid or expired." });
+  }
+
+  const uid = typeof claims.sub === "string" ? claims.sub : "";
+  if (!uid || claims.email_verified !== true) {
+    return json(403, { error: "A verified Firebase account is required." });
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) {
+    return json(503, { error: "PeopleHub data service is not configured." });
+  }
+
+  const admin = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  let input: Record<string, unknown>;
+  try {
+    const raw = await req.text();
+    if (raw.length > 16_384) return json(413, { error: "Request is too large." });
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!isRecord(parsed)) return json(400, { error: "A JSON object is required." });
+    input = parsed;
+  } catch {
+    return json(400, { error: "Request body must be valid JSON." });
+  }
+
+  const action = typeof input.action === "string" ? input.action : "profile_get";
+  const { data: profile, error: profileError } = await resolveProfile(admin, uid);
+  if (profileError) {
+    console.error("Profile lookup failed", profileError.code);
+    return json(500, { error: "Could not load the PeopleHub profile." });
+  }
+
+  let currentProfile = profile;
+  if (!currentProfile && action !== "profile_get") {
+    return json(409, { error: "Create your PeopleHub profile before using social features." });
+  }
+
+  if (action === "media_upload_prepare") {
+    const uploadValidation = validatePostMediaUpload(input);
+    if (!uploadValidation.ok) return json(400, { error: uploadValidation.error });
+    const { mimeType, sizeBytes, extension } = uploadValidation;
+    const storagePath = `${uid}/${crypto.randomUUID()}.${extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-post-media").createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) { console.error("Post image upload preparation failed", error?.message); return json(500, { error: "Could not prepare a secure photo upload." }); }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token, mime_type: mimeType, max_size_bytes: 8 * 1024 * 1024 });
+  }
+
+  if (action === "profile_media_upload_prepare") {
+    const mediaKind = input.media_kind;
+    if (mediaKind !== "avatar" && mediaKind !== "cover") return json(400, { error: "Choose a profile photo or cover photo." });
+    const validation = validatePostMediaUpload(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const storagePath = `${uid}/profile/${mediaKind}/${crypto.randomUUID()}.${validation.extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-profile-media")
+      .createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) {
+      console.error("Profile media upload preparation failed", error?.message);
+      return json(500, { error: "Could not prepare a secure profile photo upload." });
+    }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token });
+  }
+
+  if (action === "media_upload_discard") {
+    const checked = validatePostMediaPaths(input.media_paths, uid);
+    if (!checked.ok) return json(400, { error: checked.error });
+    if (!checked.paths.length) return json(200, { discarded: 0 });
+    const { error } = await admin.storage.from("peoplehub-post-media").remove(checked.paths);
+    if (error) return json(500, { error: "Could not clean up unused uploaded photos." });
+    return json(200, { discarded: checked.paths.length });
+  }
+
+  if (action === "profile_media_discard") {
+    const mediaKind = input.media_kind;
+    const storagePath = typeof input.storage_path === "string" ? input.storage_path : "";
+    if ((mediaKind !== "avatar" && mediaKind !== "cover") ||
+        !new RegExp(`^${uid}/profile/${mediaKind}/[0-9a-f-]{36}\\.(jpg|png|webp)import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+
+const PROJECT_ID = "peoplehub-bdc03";
+const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
+const FIREBASE_JWKS = createRemoteJWKSet(
+  new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"),
+);
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Content-Type": "application/json",
+};
+const PROFILE_FIELDS = "id,username,display_name,bio,avatar_url,cover_url,firebase_uid";
+const POST_FIELDS = "id,author_id,body,visibility,page_id,group_id,created_at,updated_at";
+
+function json(status: number, body: Record<string, unknown>) {
+  return new Response(JSON.stringify(body), { status, headers: corsHeaders });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+
+async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any, profileId: string) {
+  if (!post || post.deleted_at) return false;
+  if (post.author_id === profileId || post.visibility === "public") return true;
+  if (post.visibility !== "friends") return false;
+  const { data, error } = await admin.from("friendships").select("id")
+    .eq("status", "accepted")
+    .or(`and(requester_id.eq.${profileId},addressee_id.eq.${post.author_id}),and(requester_id.eq.${post.author_id},addressee_id.eq.${profileId})`)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+
+/** Attach safe public profile fields to post cards without exposing Firebase identity or email. */
+async function attachPostAuthors(
+  admin: SupabaseClient<any, "public", any>,
+  posts: Array<Record<string, unknown>>,
+): Promise<Array<Record<string, unknown>>> {
+  const authorIds = [...new Set(posts.map((post) => String(post.author_id ?? "")).filter(Boolean))];
+  if (!authorIds.length) return posts;
+  const { data, error } = await admin.from("profiles")
+    .select("id,display_name,username,avatar_url")
+    .in("id", authorIds);
+  if (error) throw error;
+  const byId = new Map((data ?? []).map((profile) => [profile.id, profile]));
+  return posts.map((post) => ({ ...post, author: byId.get(String(post.author_id ?? "")) ?? null }));
+}
+
+/** Attach short-lived signed image URLs only after post visibility has been enforced. */
+async function attachPostMedia(admin: SupabaseClient<any, "public", any>, posts: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
+  const ids = posts.map((post) => String(post.id ?? "")).filter(Boolean);
+  if (!ids.length) return posts.map((post) => ({ ...post, media: [] }));
+  const { data: rows, error } = await admin.from("post_media").select("id,post_id,storage_path,media_type,position,created_at").in("post_id", ids).order("position", { ascending: true });
+  if (error) throw error;
+  const byPost = new Map<string, Array<Record<string, unknown>>>();
+  for (const row of rows ?? []) {
+    const bucket = row.media_type === "video" ? "peoplehub-videos" : "peoplehub-post-media";
+    const { data: signed, error: signError } = await admin.storage.from(bucket).createSignedUrl(row.storage_path, 3600);
+    if (signError || !signed?.signedUrl) throw signError ?? new Error("Could not sign post media URL.");
+    const list = byPost.get(row.post_id) ?? []; list.push({ ...row, url: signed.signedUrl }); byPost.set(row.post_id, list);
+  }
+  return posts.map((post) => ({ ...post, media: byPost.get(String(post.id ?? "")) ?? [] }));
+}
+async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
+  return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json(405, { error: "Method not allowed" });
+
+  const authorization = req.headers.get("Authorization") ?? "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) return json(401, { error: "Firebase sign-in is required." });
+
+  let claims;
+  try {
+    const verified = await jwtVerify(match[1], FIREBASE_JWKS, {
+      algorithms: ["RS256"],
+      issuer: ISSUER,
+      audience: PROJECT_ID,
+    });
+    claims = verified.payload;
+  } catch {
+    return json(401, { error: "The Firebase session is invalid or expired." });
+  }
+
+  const uid = typeof claims.sub === "string" ? claims.sub : "";
+  if (!uid || claims.email_verified !== true) {
+    return json(403, { error: "A verified Firebase account is required." });
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) {
+    return json(503, { error: "PeopleHub data service is not configured." });
+  }
+
+  const admin = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  let input: Record<string, unknown>;
+  try {
+    const raw = await req.text();
+    if (raw.length > 16_384) return json(413, { error: "Request is too large." });
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!isRecord(parsed)) return json(400, { error: "A JSON object is required." });
+    input = parsed;
+  } catch {
+    return json(400, { error: "Request body must be valid JSON." });
+  }
+
+  const action = typeof input.action === "string" ? input.action : "profile_get";
+  const { data: profile, error: profileError } = await resolveProfile(admin, uid);
+  if (profileError) {
+    console.error("Profile lookup failed", profileError.code);
+    return json(500, { error: "Could not load the PeopleHub profile." });
+  }
+
+  let currentProfile = profile;
+  if (!currentProfile && action !== "profile_get") {
+    return json(409, { error: "Create your PeopleHub profile before using social features." });
+  }
+
+  if (action === "media_upload_prepare") {
+    const uploadValidation = validatePostMediaUpload(input);
+    if (!uploadValidation.ok) return json(400, { error: uploadValidation.error });
+    const { mimeType, sizeBytes, extension } = uploadValidation;
+    const storagePath = `${uid}/${crypto.randomUUID()}.${extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-post-media").createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) { console.error("Post image upload preparation failed", error?.message); return json(500, { error: "Could not prepare a secure photo upload." }); }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token, mime_type: mimeType, max_size_bytes: 8 * 1024 * 1024 });
+  }
+
+  if (action === "profile_media_upload_prepare") {
+    const mediaKind = input.media_kind;
+    if (mediaKind !== "avatar" && mediaKind !== "cover") return json(400, { error: "Choose a profile photo or cover photo." });
+    const validation = validatePostMediaUpload(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const storagePath = `${uid}/profile/${mediaKind}/${crypto.randomUUID()}.${validation.extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-profile-media")
+      .createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) {
+      console.error("Profile media upload preparation failed", error?.message);
+      return json(500, { error: "Could not prepare a secure profile photo upload." });
+    }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token });
+  }
+
+  if (action === "media_upload_discard") {
+    const checked = validatePostMediaPaths(input.media_paths, uid);
+    if (!checked.ok) return json(400, { error: checked.error });
+    if (!checked.paths.length) return json(200, { discarded: 0 });
+    const { error } = await admin.storage.from("peoplehub-post-media").remove(checked.paths);
+    if (error) return json(500, { error: "Could not clean up unused uploaded photos." });
+    return json(200, { discarded: checked.paths.length });
+  }
+
+, "i").test(storagePath)) {
+      return json(400, { error: "Invalid profile photo cleanup request." });
+    }
+    const { error } = await admin.storage.from("peoplehub-profile-media").remove([storagePath]);
+    if (error) return json(500, { error: "Could not clean up the unused profile photo." });
+    return json(200, { discarded: true });
+  }
+
+  if (action === "profile_get") {
+    if (currentProfile) return json(200, { profile: currentProfile });
+    const email = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : "";
+
+    // Preserve existing Supabase-authenticated accounts by linking only an
+    // email-confirmed Supabase user to the already-verified Firebase identity.
+    if (!email) {
+      return json(403, { error: "A verified Firebase email address is required to link your PeopleHub account." });
+    }
+    {
+      // Supabase Auth's admin list is paginated. Search beyond the first page
+      // so established accounts are never silently duplicated after 1,000 users.
+      let matchingUser: { id: string; email?: string; email_confirmed_at?: string | null } | null = null;
+      for (let page = 1; page <= 100; page++) {
+        const { data: authUsers, error: authUsersError } = await admin.auth.admin.listUsers({
+          page,
+          perPage: 1000,
+        });
+        if (authUsersError) {
+          console.error("Legacy account lookup failed", authUsersError.message);
+          return json(500, { error: "Could not safely link your existing PeopleHub account." });
+        }
+        const matches = authUsers.users.filter((user) =>
+          user.email?.trim().toLowerCase() === email && !!user.email_confirmed_at
+        );
+        if (matches.length > 1) {
+          return json(409, { error: "Multiple existing accounts match this email. Contact PeopleHub support before linking." });
+        }
+        if (matches.length === 1) {
+          matchingUser = matches[0];
+          break;
+        }
+        if (authUsers.users.length < 1000) break;
+      }
+      if (matchingUser) {
+        const { data: legacyProfile, error: legacyProfileError } = await admin
+          .from("profiles").select(PROFILE_FIELDS).eq("id", matchingUser.id).maybeSingle();
+        if (legacyProfileError) {
+          console.error("Legacy profile lookup failed", legacyProfileError.code);
+          return json(500, { error: "Could not safely link your existing PeopleHub account." });
+        }
+        if (legacyProfile) {
+          if (legacyProfile.firebase_uid && legacyProfile.firebase_uid !== uid) {
+            return json(409, { error: "This PeopleHub account is already linked to another sign-in." });
+          }
+          const { data: linked, error: linkError } = await admin.from("profiles")
+            .update({ firebase_uid: uid, updated_at: new Date().toISOString() })
+            .eq("id", matchingUser.id).is("firebase_uid", null)
+            .select(PROFILE_FIELDS).maybeSingle();
+          if (linkError) {
+            console.error("Legacy account link failed", linkError.code);
+            return json(409, { error: "Could not link this Firebase account to the existing PeopleHub profile." });
+          }
+          if (linked) return json(200, { profile: linked, linked_existing_account: true });
+          const { data: raced } = await resolveProfile(admin, uid);
+          if (raced) return json(200, { profile: raced, linked_existing_account: true });
+          return json(409, { error: "This PeopleHub account changed while it was being linked. Please sign in again." });
+        }
+      }
+    }
+
+    const tokenName = typeof claims.name === "string" ? claims.name.trim() : "";
+    const displayName = tokenName || email.split("@")[0] || "PeopleHub member";
+    const { data: created, error: insertError } = await admin
+      .from("profiles")
+      .insert({ id: crypto.randomUUID(), firebase_uid: uid, display_name: displayName.slice(0, 80), bio: "" })
+      .select(PROFILE_FIELDS)
+      .single();
+    if (!insertError && created) return json(200, { profile: created });
+    const { data: raced, error: retryError } = await resolveProfile(admin, uid);
+    if (!retryError && raced) return json(200, { profile: raced });
+    console.error("Profile creation failed", insertError?.code ?? "unknown");
+    return json(500, { error: "Could not create the PeopleHub profile." });
+  }
+
+  if (!currentProfile) return json(404, { error: "PeopleHub profile not found." });
+
+, "i").test(storagePath)) {
+      return json(400, { error: "This photo upload does not belong to your account." });
+    }
+    const { data: uploaded, error: downloadError } = await admin.storage.from("peoplehub-profile-media").download(storagePath);
+    if (downloadError || !uploaded) return json(400, { error: "The uploaded photo could not be verified. Please try again." });
+    const field = mediaKind === "avatar" ? "avatar_url" : "cover_url";
+    const publicUrl = admin.storage.from("peoplehub-profile-media").getPublicUrl(storagePath).data.publicUrl;
+    const oldUrl = typeof currentProfile[field] === "string" ? currentProfile[field] : "";
+    const { data: updated, error } = await admin.from("profiles").update({
+      [field]: publicUrl,
+      updated_at: new Date().toISOString(),
+    }).eq("id", currentProfile.id).eq("firebase_uid", uid).select(PROFILE_FIELDS).single();
+    if (error || !updated) {
+      console.error("Profile media update failed", error?.code ?? "unknown");
+      return json(500, { error: "Could not save your profile photo." });
+    }
+    const bucketMarker = "/storage/v1/object/public/peoplehub-profile-media/";
+    if (oldUrl.startsWith(`${Deno.env.get("SUPABASE_URL")}${bucketMarker}`)) {
+      const oldPath = oldUrl.slice(oldUrl.indexOf(bucketMarker) + bucketMarker.length).split("?")[0];
+      if (oldPath.startsWith(`${uid}/profile/${mediaKind}/`)) {
+        const { error: removeError } = await admin.storage.from("peoplehub-profile-media").remove([oldPath]);
+        if (removeError) console.error("Old profile image cleanup failed", removeError.message);
+      }
+    }
+    return json(200, { profile: updated });
+  }
 
   if (action === "profile_update") {
     const validation = validateProfileUpdates(input);
