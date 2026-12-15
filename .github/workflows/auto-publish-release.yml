@@ -47,20 +47,21 @@ jobs:
           if git show-ref --verify --quiet "refs/tags/$TAG"; then
             EXISTING_TAG_SHA="$(git rev-list -n 1 "$TAG")"
             if [ "$EXISTING_TAG_SHA" != "${{ github.event.workflow_run.head_sha }}" ]; then
-              echo "::error::Tag $TAG already points to $EXISTING_TAG_SHA, not this successfully built commit ${{ github.event.workflow_run.head_sha }}. Refusing to reuse or overwrite an immutable release tag."
-              exit 1
+              echo "release_needed=false" >> "$GITHUB_OUTPUT"
+              echo "Existing immutable tag $TAG belongs to $EXISTING_TAG_SHA; this build is not a new app version. Skipping release without modifying the tag."
+              exit 0
             fi
-            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+            echo "release_needed=true" >> "$GITHUB_OUTPUT"
             echo "Existing tag $TAG already points to the exact successfully built commit."
           else
-            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+            echo "release_needed=true" >> "$GITHUB_OUTPUT"
           fi
           echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Create immutable tag on successfully built commit
-        if: ${{ steps.version.outputs.tag_exists == 'false' }}
+        if: ${{ steps.version.outputs.release_needed == 'true' && steps.version.outputs.tag_exists != 'true' }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
           GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
@@ -72,7 +73,7 @@ jobs:
           git push origin "refs/tags/$TAG"
 
       - name: Dispatch signed release workflow
-        if: ${{ success() }}
+        if: ${{ success() && steps.version.outputs.release_needed == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
