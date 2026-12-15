@@ -26,9 +26,7 @@ object NotificationsRepository {
     }
 
     fun markRead(notificationId: String) {
-        require(notificationId.matches(Regex("^[0-9a-fA-F-]{36}$"))) {
-            "A valid notification ID is required."
-        }
+        NotificationInputValidator.requireValidNotificationId(notificationId)
         val profileId = ProfileRepository.ensureCurrentProfile().getString("id")
         val encodedId = URLEncoder.encode(notificationId, Charsets.UTF_8.name())
         val encodedUser = URLEncoder.encode(profileId, Charsets.UTF_8.name())
