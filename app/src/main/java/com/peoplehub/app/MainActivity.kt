@@ -502,7 +502,13 @@ class MainActivity : Activity() {
     }
 
     private fun postMediaImage(url: String): ImageView {
-        val image = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(pale); contentDescription = "Post photo"; tag = url }
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = rounded(pale, 10)
+            clipToOutline = true
+            contentDescription = "Post photo"
+            tag = url
+        }
         mediaImageExecutor.execute {
             val bitmap = try {
                 val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 12000; readTimeout = 20000 }
@@ -797,7 +803,9 @@ class MainActivity : Activity() {
                 card.addView(label("▶  PLAY VIDEO", 14, teal, true).apply {
                     gravity = Gravity.CENTER
                     background = rounded(softBlue, 12)
-                    setPadding(dp(12), dp(22), dp(12), dp(22))
+                    setPadding(dp(12), dp(26), dp(12), dp(26))
+                    minHeight = dp(92)
+                    elevation = dp(1).toFloat()
                     setOnClickListener {
                         Thread {
                             try {
@@ -927,12 +935,26 @@ class MainActivity : Activity() {
     private fun profile() {
         heading("Profile", "Your profile, information and posts")
         val coverUrl = signedProfile.optString("cover_url")
-        if (coverUrl.startsWith("https://")) page.addView(postMediaImage(coverUrl), LinearLayout.LayoutParams(-1, dp(155)))
-        else page.addView(View(this).apply { background = rounded(pale, 0) }, LinearLayout.LayoutParams(-1, dp(155)))
+        val cover = if (coverUrl.startsWith("https://")) postMediaImage(coverUrl) else View(this).apply {
+            background = rounded(Color.rgb(225, 235, 245), 12)
+        }
+        cover.clipToOutline = true
+        page.addView(cover, LinearLayout.LayoutParams(-1, dp(178)).apply {
+            leftMargin = dp(12)
+            rightMargin = dp(12)
+            topMargin = dp(8)
+            bottomMargin = dp(4)
+        })
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)); setBackgroundColor(Color.WHITE) }
         val avatarUrl = signedProfile.optString("avatar_url")
-        if (avatarUrl.startsWith("https://")) details.addView(postMediaImage(avatarUrl), LinearLayout.LayoutParams(dp(90), dp(90)))
-        else details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
+        val avatarFrame = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.WHITE, 48, Color.rgb(225, 232, 240))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val profileAvatar = if (avatarUrl.startsWith("https://")) postMediaImage(avatarUrl) else circle(82)
+        avatarFrame.addView(profileAvatar, LinearLayout.LayoutParams(dp(82), dp(82)))
+        details.addView(avatarFrame, LinearLayout.LayoutParams(dp(90), dp(90)))
         val displayName = signedProfile.optString("display_name").ifBlank { "PeopleHub member" }
         val username = signedProfile.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Set your username"
         val bio = signedProfile.optString("bio").ifBlank { "Add a short bio" }
