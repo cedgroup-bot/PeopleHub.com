@@ -48,7 +48,7 @@ object NotificationsRepository {
         firebaseIdToken: String,
         body: JSONObject?
     ): String {
-        val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/rest/v1/" + path
+        val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/functions/v1/" + path
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15000
@@ -72,7 +72,7 @@ object NotificationsRepository {
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (status !in 200..299) {
-                val detail = runCatching { JSONObject(response).optString("message") }
+                val detail = runCatching { JSONObject(response).optString("error").ifBlank { JSONObject(response).optString("message") } }
                     .getOrNull()?.takeIf { it.isNotBlank() } ?: response.take(240)
                 throw IllegalStateException("Notifications request failed ($status): $detail")
             }
@@ -95,25 +95,27 @@ internal class NotificationsRepositoryCore(
 ) {
     fun loadLatest(limit: Int = 100): JSONArray {
         require(limit in 1..100) { "Notification limit must be between 1 and 100." }
-        val profileId = currentProfileId()
-        val query = "notifications?select=id,user_id,actor_id,notification_type,entity_type,entity_id,title,body,metadata,created_at,read_at" +
-            "&user_id=eq.$profileId&order=created_at.desc&limit=$limit"
-        return JSONArray(httpExecutor("GET", query, accessTokenProvider(), null))
+        currentProfileId()
+        val payload = JSONObject()
+            .put("action", "notifications_read")
+            .put("limit", limit)
+        val response = httpExecutor("POST", "firebase-profile", accessTokenProvider(), payload)
+        return JSONObject(response).optJSONArray("notifications") ?: JSONArray()
     }
 
     fun markRead(notificationId: String) {
         NotificationInputValidator.requireValidNotificationId(notificationId)
-        val profileId = currentProfileId()
-        val payload = JSONObject().put("read_at", java.time.Instant.now().toString())
-        val path = "notifications?id=eq.$notificationId&user_id=eq.$profileId"
-        httpExecutor("PATCH", path, accessTokenProvider(), payload)
+        currentProfileId()
+        val payload = JSONObject()
+            .put("action", "notification_mark_read")
+            .put("notification_id", notificationId)
+        httpExecutor("POST", "firebase-profile", accessTokenProvider(), payload)
     }
 
     fun markAllRead() {
-        val profileId = currentProfileId()
-        val payload = JSONObject().put("read_at", java.time.Instant.now().toString())
-        val path = "notifications?user_id=eq.$profileId&read_at=is.null"
-        httpExecutor("PATCH", path, accessTokenProvider(), payload)
+        currentProfileId()
+        val payload = JSONObject().put("action", "notifications_mark_all_read")
+        httpExecutor("POST", "firebase-profile", accessTokenProvider(), payload)
     }
 
     private fun currentProfileId(): String {
