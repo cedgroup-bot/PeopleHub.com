@@ -7,12 +7,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
-import java.net.URLEncoder
 
 /**
- * Foreground notification stream scoped to the signed-in profile.
- * Database RLS remains the authorization boundary; the Realtime filter
- * reduces unrelated events sent to this client.
+ * Foreground notification listener.
+ *
+ * supabase-kt 3.5.0 does not expose the newer Realtime filter DSL.
+ * RLS must enforce row access on the server; this client-side check only
+ * avoids refreshing the UI for an event belonging to another profile.
  */
 object NotificationsRealtime {
     fun start(profileId: String, scope: CoroutineScope, onChange: () -> Unit) {
@@ -23,13 +24,17 @@ object NotificationsRealtime {
                 "peoplehub-notifications-$profileId"
             ) {}
 
-            val encodedProfileId = URLEncoder.encode(profileId, Charsets.UTF_8.name())
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "notifications"
-                filter = "user_id=eq.$encodedProfileId"
             }
 
-            inserts.onEach { onChange() }.launchIn(this)
+            inserts
+                .onEach { action ->
+                    val eventProfileId = action.record["user_id"]?.toString()?.trim('"')
+                    if (eventProfileId == profileId) onChange()
+                }
+                .launchIn(this)
+
             channel.subscribe()
         }
     }
