@@ -64,9 +64,15 @@ jobs:
         run: |
           set -euo pipefail
           if ! gradle --no-daemon --console=plain assembleDebug > assemble-debug.log 2>&1; then
-            echo 'Debug APK assembly failed; relevant diagnostics follow.'
-            grep -n -E -C 3 '(^e: | error:|What went wrong:|Execution failed for task|FAILURE: Build failed|Could not resolve|Could not find|Unresolved reference|Compilation error)' assemble-debug.log | tail -n 180 || true
-            tail -n 120 assemble-debug.log
+            echo 'Debug APK assembly failed. Printing the complete Gradle failure section and final log context.'
+            if grep -n -F 'What went wrong:' assemble-debug.log; then
+              sed -n '/What went wrong:/,$p' assemble-debug.log
+            else
+              echo 'Gradle did not emit a What went wrong section; full log follows.'
+              cat assemble-debug.log
+            fi
+            echo '----- Last 300 lines of assemble-debug.log -----'
+            tail -n 300 assemble-debug.log
             exit 1
           fi
           test -s app/build/outputs/apk/debug/app-debug.apk
