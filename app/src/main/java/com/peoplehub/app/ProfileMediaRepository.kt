@@ -36,9 +36,9 @@ object ProfileMediaRepository {
             val resolved = if (signedUrl.startsWith("https://") || signedUrl.startsWith("http://")) signedUrl
                 else BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1" +
                     (if (signedUrl.startsWith("/")) signedUrl else "/$signedUrl")
-            // Supabase's signedUrl already contains the upload token; do not append it twice.
+            // Supabase signed upload URLs accept PUT; the signed URL already contains the upload token.
             val connection = (URL(resolved).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
+                requestMethod = "PUT"
                 connectTimeout = 20000
                 readTimeout = 90000
                 doOutput = true
