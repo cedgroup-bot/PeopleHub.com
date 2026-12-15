@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
   assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
@@ -87,4 +87,13 @@ Deno.test("photo-only posts are valid but empty posts are rejected", () => {
   assertEquals(validatePost({ body: " ", media_paths: ["firebase-user/550e8400-e29b-41d4-a716-446655440000.jpg"] }), {
     ok: true, body: "", visibility: "friends",
   });
+});
+
+Deno.test("post image upload validates supported formats and size limits", () => {
+  assertEquals(validatePostMediaUpload({ mime_type: "image/jpeg", size_bytes: 1024 }), { ok: true, mimeType: "image/jpeg", extension: "jpg", sizeBytes: 1024 });
+  assertEquals(validatePostMediaUpload({ mime_type: "image/png", size_bytes: 1024 }).ok, true);
+  assertEquals(validatePostMediaUpload({ mime_type: "image/webp", size_bytes: 1024 }).ok, true);
+  assertEquals(validatePostMediaUpload({ mime_type: "image/gif", size_bytes: 1024 }).ok, false);
+  assertEquals(validatePostMediaUpload({ mime_type: "image/jpeg", size_bytes: 0 }).ok, false);
+  assertEquals(validatePostMediaUpload({ mime_type: "image/jpeg", size_bytes: 8 * 1024 * 1024 + 1 }).ok, false);
 });
