@@ -50,6 +50,10 @@ class MainActivity : Activity() {
     private var feedLoading = false
     private var feedLoaded = false
     private var feedError: String? = null
+    private var profilePosts: List<JSONObject> = emptyList()
+    private var profilePostsLoading = false
+    private var profilePostsLoaded = false
+    private var profilePostsError: String? = null
     private var activePost: JSONObject? = null
     private var activeConversationId: String? = null
     private var activeStory: JSONObject? = null
@@ -864,7 +868,19 @@ class MainActivity : Activity() {
         }
         section(tabs, Color.WHITE, 8)
         when (profileTab) {
-            "Posts" -> feedPosts.forEach { postCard(it) }
+            "Posts" -> {
+                when {
+                    profilePostsLoading -> section(label("Loading your posts…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    profilePostsError != null -> {
+                        section(label(profilePostsError ?: "Could not load your posts.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(8)) }, Color.WHITE, 8)
+                        section(actionButton("Try again") { profilePostsLoaded = false; loadProfilePosts() }, Color.WHITE, 1)
+                    }
+                    profilePosts.isEmpty() -> section(label("You have not published any posts yet.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    else -> profilePosts.forEach { postCard(it) }
+                }
+                if (!profilePostsLoaded && !profilePostsLoading) loadProfilePosts()
+                section(actionButton("Refresh your posts") { profilePostsLoaded = false; loadProfilePosts() }, Color.WHITE, 1)
+            }
             "About" -> {
                 infoRow("Name", displayName) { open("Edit profile") }
                 infoRow("Username", username) { open("Edit profile") }
@@ -872,6 +888,30 @@ class MainActivity : Activity() {
             }
             else -> section(label("Photos from your posts will appear here when photo publishing is connected.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
         }
+    }
+
+    private fun loadProfilePosts() {
+        if (profilePostsLoading) return
+        profilePostsLoading = true
+        profilePostsError = null
+        Thread {
+            try {
+                val result = FeedRepository.readOwnPosts()
+                runOnUiThread {
+                    profilePosts = result
+                    profilePostsLoading = false
+                    profilePostsLoaded = true
+                    if (selected == "Profile" && profileTab == "Posts") render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    profilePostsError = error.message ?: "Could not load your posts."
+                    profilePostsLoading = false
+                    profilePostsLoaded = true
+                    if (selected == "Profile" && profileTab == "Posts") render()
+                }
+            }
+        }.start()
     }
 
     private fun menu() {
