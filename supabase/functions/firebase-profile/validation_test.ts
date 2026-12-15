@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
   assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
@@ -64,4 +64,20 @@ Deno.test("Story validation trims text, defaults audience, and enforces bounds",
   assertEquals(validateStory({ body: 123 }).ok, false);
   assertEquals(validateStory({ body: "Hello", visibility: 123 }).ok, false);
   assertEquals(validateStory({ body: "Hello", visibility: "friends-only" }).ok, false);
+});
+
+Deno.test("post media paths must belong to the signed-in Firebase account", () => {
+  const uid = "firebase-user_123";
+  const own = uid + "/550e8400-e29b-41d4-a716-446655440000.jpg";
+  assertEquals(validatePostMediaPaths([own], uid), { ok: true, paths: [own] });
+  assertEquals(validatePostMediaPaths(["someone-else/550e8400-e29b-41d4-a716-446655440000.jpg"], uid).ok, false);
+  assertEquals(validatePostMediaPaths(["../550e8400-e29b-41d4-a716-446655440000.jpg"], uid).ok, false);
+  assertEquals(validatePostMediaPaths(["bad-path"], uid).ok, false);
+});
+Deno.test("post media paths enforce four unique files maximum", () => {
+  const uid = "firebase-user_123";
+  const paths = [0, 1, 2, 3].map((n) => uid + "/550e8400-e29b-41d4-a716-44665544000" + n + ".png");
+  assertEquals(validatePostMediaPaths(paths, uid).ok, true);
+  assertEquals(validatePostMediaPaths([...paths, uid + "/550e8400-e29b-41d4-a716-446655440004.png"], uid).ok, false);
+  assertEquals(validatePostMediaPaths([paths[0], paths[0]], uid).ok, false);
 });
