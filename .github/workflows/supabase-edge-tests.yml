@@ -29,6 +29,9 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Type check Firebase profile gateway
+        run: deno check supabase/functions/firebase-profile/index.ts
+
       - name: Run Firebase profile validation tests
         if: hashFiles('supabase/functions/firebase-profile/validation_test.ts') != ''
         run: deno test supabase/functions/firebase-profile/validation_test.ts

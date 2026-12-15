@@ -32,8 +32,9 @@ export function validatePost(input: Record<string, unknown>):
     return { ok: false, error: "Post visibility must be text." };
   }
   const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
-  if (!body || body.length > 5000) {
-    return { ok: false, error: "Post text must be between 1 and 5000 characters." };
+  const hasMedia = Array.isArray(input.media_paths) && input.media_paths.length > 0;
+  if ((!body && !hasMedia) || body.length > 5000) {
+    return { ok: false, error: "A post needs text or at least one photo, and text cannot exceed 5000 characters." };
   }
   if (visibility !== "public" && visibility !== "friends") {
     return { ok: false, error: "Post visibility must be public or friends." };
@@ -94,4 +95,30 @@ export function validateStory(input: Record<string, unknown>):
   const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
   if (visibility !== "public" && visibility !== "friends") return { ok: false, error: "Story visibility must be public or friends." };
   return { ok: true, body, visibility };
+}
+
+export function validatePostMediaPaths(input: unknown, firebaseUid: string):
+  | { ok: true; paths: string[] }
+  | { ok: false; error: string } {
+  if (input === undefined || input === null) return { ok: true, paths: [] };
+  if (!Array.isArray(input) || input.length > 4) return { ok: false, error: "A post can contain up to four photos." };
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(firebaseUid)) return { ok: false, error: "Invalid account identity." };
+  const paths: string[] = [];
+  for (const item of input) {
+    if (typeof item !== "string" || item.length > 180 || !item.startsWith(firebaseUid + "/") || !/^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(item.slice(firebaseUid.length + 1))) return { ok: false, error: "An uploaded photo path is invalid or belongs to another account." };
+    if (paths.includes(item)) return { ok: false, error: "Duplicate photo uploads are not allowed." };
+    paths.push(item);
+  }
+  return { ok: true, paths };
+}
+
+export function validatePostMediaUpload(input: Record<string, unknown>):
+  | { ok: true; mimeType: "image/jpeg" | "image/png" | "image/webp"; extension: "jpg" | "png" | "webp"; sizeBytes: number }
+  | { ok: false; error: string } {
+  const formats = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" } as const;
+  const mimeType = input.mime_type;
+  const sizeBytes = input.size_bytes;
+  if (typeof mimeType !== "string" || !Object.prototype.hasOwnProperty.call(formats, mimeType)) return { ok: false, error: "Choose a JPEG, PNG, or WebP image." };
+  if (typeof sizeBytes !== "number" || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > 8 * 1024 * 1024) return { ok: false, error: "Each photo must be no larger than 8 MB." };
+  return { ok: true, mimeType: mimeType as keyof typeof formats, extension: formats[mimeType as keyof typeof formats], sizeBytes };
 }

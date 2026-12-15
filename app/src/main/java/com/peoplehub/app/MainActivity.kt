@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Canvas
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
@@ -17,6 +18,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.Toast
 import android.widget.LinearLayout
+import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
@@ -50,6 +52,10 @@ class MainActivity : Activity() {
     private var feedLoading = false
     private var feedLoaded = false
     private var feedError: String? = null
+    private var profilePosts: List<JSONObject> = emptyList()
+    private var profilePostsLoading = false
+    private var profilePostsLoaded = false
+    private var profilePostsError: String? = null
     private var activePost: JSONObject? = null
     private var activeConversationId: String? = null
     private var activeStory: JSONObject? = null
@@ -70,6 +76,8 @@ class MainActivity : Activity() {
     private var channelVideos: List<JSONObject> = emptyList()
     private var channelVideosLoading = false
     private var channelVideosError: String? = null
+    private val draftPostImages = mutableListOf<Uri>()
+    private val mediaImageExecutor = java.util.concurrent.Executors.newFixedThreadPool(3)
 
     override fun onResume() {
         super.onResume()
@@ -483,6 +491,18 @@ class MainActivity : Activity() {
         return tile
     }
 
+    private fun postMediaImage(url: String): ImageView {
+        val image = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(pale); contentDescription = "Post photo"; tag = url }
+        mediaImageExecutor.execute {
+            val bitmap = try {
+                val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 12000; readTimeout = 20000 }
+                try { connection.inputStream.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) } }
+                finally { connection.disconnect() }
+            } catch (_: Exception) { null }
+            if (bitmap != null) runOnUiThread { if (image.tag == url) image.setImageBitmap(bitmap) }
+        }
+        return image
+    }
     private fun postCard(post: JSONObject) {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -490,18 +510,36 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.WHITE)
         }
         val author = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        val authorProfile = post.optJSONObject("author")
+        val authorAvatar = authorProfile?.optString("avatar_url").orEmpty()
+        if (authorAvatar.startsWith("https://")) author.addView(postMediaImage(authorAvatar), LinearLayout.LayoutParams(dp(44), dp(44)))
+        else author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        val authorId = post.optString("author_id")
+        val authorName = authorProfile?.optString("display_name")?.takeIf { it.isNotBlank() }
+            ?: if (authorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" }
+            else "PeopleHub member"
+        val authorUsername = authorProfile?.optString("username")?.takeIf { it.isNotBlank() }?.let { "@$it" }
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
-        names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · PeopleHub member" else "PeopleHub member", 15, ink, true))
+        names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · $authorName" else authorName, 15, ink, true))
+        if (authorUsername != null) names.addView(label(authorUsername, 11, muted).apply { setPadding(0, dp(2), 0, 0) })
         val audience = if (post.optString("visibility") == "public") "Public" else "Friends"
         val timestamp = post.optString("created_at").replace("T", " ").take(16)
         names.addView(label("$timestamp · $audience", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
         author.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(author)
-        card.addView(label(post.optString("body"), 15, ink).apply {
+        val postBody = post.optString("body")
+        if (postBody.isNotBlank()) card.addView(label(postBody, 15, ink).apply {
             setPadding(0, dp(15), 0, dp(13))
             setLineSpacing(dp(2).toFloat(), 1f)
         })
+        val mediaItems = post.optJSONArray("media") ?: JSONArray()
+        for (index in 0 until mediaItems.length()) {
+            val media = mediaItems.optJSONObject(index) ?: continue
+            val mediaUrl = media.optString("url")
+            if (media.optString("media_type") == "image" && mediaUrl.startsWith("https://")) {
+                card.addView(postMediaImage(mediaUrl), LinearLayout.LayoutParams(-1, dp(230)).apply { topMargin = dp(4); bottomMargin = dp(8) })
+            }
+        }
         val reactionCounts = post.optJSONObject("reaction_counts") ?: JSONObject()
         var totalReactions = 0
         val reactionKeys = reactionCounts.keys()
@@ -800,8 +838,31 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Android API; retained for the current Activity-based picker.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 7201 || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == 7202) {
+            val picked = mutableListOf<Uri>()
+            data.clipData?.let { clip -> for (index in 0 until clip.itemCount) picked.add(clip.getItemAt(index).uri) }
+            data.data?.let { if (picked.isEmpty()) picked.add(it) }
+            if (picked.isEmpty()) return
+            for (uri in picked) {
+                if (draftPostImages.size >= 4) break
+                if (draftPostImages.contains(uri)) continue
+                val mime = contentResolver.getType(uri)?.lowercase()?.substringBefore(";")
+                var size = -1L
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) size = cursor.getLong(0) }
+                if (mime !in setOf("image/jpeg", "image/png", "image/webp") || size !in 1..(8L * 1024L * 1024L)) {
+                    Toast.makeText(this, "Skipped an unsupported photo. Use JPEG, PNG, or WebP under 8 MB.", Toast.LENGTH_LONG).show()
+                    continue
+                }
+                runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                draftPostImages.add(uri)
+            }
+            if (picked.size > draftPostImages.size && draftPostImages.size >= 4) Toast.makeText(this, "A post can contain up to four photos.", Toast.LENGTH_SHORT).show()
+            if (selected == "Create post") render()
+            return
+        }
+        if (requestCode != 7201) return
+        val uri = data.data ?: return
         val mime = contentResolver.getType(uri) ?: "video/mp4"
         var size = -1L
         contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -840,9 +901,13 @@ class MainActivity : Activity() {
 
     private fun profile() {
         heading("Profile", "Your profile, information and posts")
-        page.addView(View(this).apply { background = rounded(pale, 0) }, LinearLayout.LayoutParams(-1, dp(155)))
+        val coverUrl = signedProfile.optString("cover_url")
+        if (coverUrl.startsWith("https://")) page.addView(postMediaImage(coverUrl), LinearLayout.LayoutParams(-1, dp(155)))
+        else page.addView(View(this).apply { background = rounded(pale, 0) }, LinearLayout.LayoutParams(-1, dp(155)))
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)); setBackgroundColor(Color.WHITE) }
-        details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
+        val avatarUrl = signedProfile.optString("avatar_url")
+        if (avatarUrl.startsWith("https://")) details.addView(postMediaImage(avatarUrl), LinearLayout.LayoutParams(dp(90), dp(90)))
+        else details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
         val displayName = signedProfile.optString("display_name").ifBlank { "PeopleHub member" }
         val username = signedProfile.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Set your username"
         val bio = signedProfile.optString("bio").ifBlank { "Add a short bio" }
@@ -857,14 +922,80 @@ class MainActivity : Activity() {
         }
         section(tabs, Color.WHITE, 8)
         when (profileTab) {
-            "Posts" -> feedPosts.forEach { postCard(it) }
+            "Posts" -> {
+                when {
+                    profilePostsLoading -> section(label("Loading your posts…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    profilePostsError != null -> {
+                        section(label(profilePostsError ?: "Could not load your posts.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(8)) }, Color.WHITE, 8)
+                        section(actionButton("Try again") { profilePostsLoaded = false; loadProfilePosts() }, Color.WHITE, 1)
+                    }
+                    profilePosts.isEmpty() -> section(label("You have not published any posts yet.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    else -> profilePosts.forEach { postCard(it) }
+                }
+                if (!profilePostsLoaded && !profilePostsLoading) loadProfilePosts()
+                section(actionButton("Refresh your posts") { profilePostsLoaded = false; loadProfilePosts() }, Color.WHITE, 1)
+            }
             "About" -> {
                 infoRow("Name", displayName) { open("Edit profile") }
                 infoRow("Username", username) { open("Edit profile") }
                 infoRow("Bio", bio) { open("Edit profile") }
             }
-            else -> section(label("Photos from your posts will appear here when photo publishing is connected.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+            "Photos" -> {
+                if (!profilePostsLoaded && !profilePostsLoading) loadProfilePosts()
+                when {
+                    profilePostsLoading -> section(label("Loading your photos…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    profilePostsError != null -> {
+                        section(label(profilePostsError ?: "Could not load your photos.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(8)) }, Color.WHITE, 8)
+                        section(actionButton("Try again") { profilePostsLoaded = false; loadProfilePosts() }, Color.WHITE, 1)
+                    }
+                    else -> {
+                        val photos = profilePosts.flatMap { post ->
+                            val media = post.optJSONArray("media") ?: JSONArray()
+                            (0 until media.length()).mapNotNull { media.optJSONObject(it) }
+                                .filter { it.optString("media_type") == "image" && it.optString("url").startsWith("https://") }
+                        }
+                        if (photos.isEmpty()) section(label("Your published photos will appear here.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                        else {
+                            val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4)); setBackgroundColor(Color.WHITE) }
+                            photos.chunked(2).forEach { pair ->
+                                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                                pair.forEach { photo ->
+                                    val image = postMediaImage(photo.optString("url"))
+                                    line.addView(image, LinearLayout.LayoutParams(0, dp(170), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+                                }
+                                if (pair.size == 1) line.addView(View(this), LinearLayout.LayoutParams(0, dp(170), 1f))
+                                grid.addView(line)
+                            }
+                            section(grid, Color.WHITE, 8)
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    private fun loadProfilePosts() {
+        if (profilePostsLoading) return
+        profilePostsLoading = true
+        profilePostsError = null
+        Thread {
+            try {
+                val result = FeedRepository.readOwnPosts()
+                runOnUiThread {
+                    profilePosts = result
+                    profilePostsLoading = false
+                    profilePostsLoaded = true
+                    if (selected == "Profile" && (profileTab == "Posts" || profileTab == "Photos")) render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    profilePostsError = error.message ?: "Could not load your posts."
+                    profilePostsLoading = false
+                    profilePostsLoaded = true
+                    if (selected == "Profile" && (profileTab == "Posts" || profileTab == "Photos")) render()
+                }
+            }
+        }.start()
     }
 
     private fun menu() {
@@ -1369,6 +1500,17 @@ class MainActivity : Activity() {
                         (audienceButton as? Button)?.text = "Audience: " + visibility.replaceFirstChar { c -> c.uppercase() }
                     }
                     section(audienceButton, Color.WHITE, 1)
+                    section(actionButton("Add photos (up to 4)") {
+                        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        }
+                        startActivityForResult(pick, 7202)
+                    }, Color.WHITE, 1)
+                    if (draftPostImages.isNotEmpty()) {
+                        section(label("${draftPostImages.size} photo(s) selected", 13, teal, true).apply { setPadding(dp(16), dp(10), dp(16), dp(10)) }, Color.WHITE, 1)
+                        section(actionButton("Clear selected photos") { draftPostImages.clear(); render() }, Color.WHITE, 1)
+                    }
                     val destinationType = activeCommunityType ?: "profile"
                     val destinationId = activeCommunity?.optString("id")?.takeIf { destinationType != "profile" }
                     if (destinationId != null) {
@@ -1378,18 +1520,21 @@ class MainActivity : Activity() {
                     }
                     section(actionButton("Publish post") {
                         val body = field.text.toString().trim()
-                        if (body.isEmpty()) {
-                            Toast.makeText(this, "Write something before publishing.", Toast.LENGTH_SHORT).show()
+                        val selectedPhotos = draftPostImages.toList()
+                        if (body.isEmpty() && selectedPhotos.isEmpty()) {
+                            Toast.makeText(this, "Write something or add at least one photo.", Toast.LENGTH_SHORT).show()
                         } else {
+                            Toast.makeText(this, "Publishing your post…", Toast.LENGTH_SHORT).show()
                             Thread {
+                                val uploadedPaths = mutableListOf<String>()
                                 try {
-                                    val created = FeedRepository.createPost(body, visibility, destinationType, destinationId)
+                                    selectedPhotos.forEach { uri -> uploadedPaths.add(PostMediaRepository.upload(this@MainActivity, uri)) }
+                                    val created = FeedRepository.createPost(body, visibility, destinationType, destinationId, uploadedPaths)
                                     runOnUiThread {
+                                        draftPostImages.clear()
                                         if (destinationType == "profile") {
                                             feedPosts = listOf(created) + feedPosts.filterNot { it.optString("id") == created.optString("id") }
-                                            feedLoaded = true
-                                            feedError = null
-                                            selected = "Feed"
+                                            feedLoaded = true; feedError = null; selected = "Feed"
                                         } else {
                                             val key = destinationType + ":" + destinationId
                                             communityFeedCache[key] = listOf(created) + (communityFeedCache[key] ?: emptyList())
@@ -1399,9 +1544,8 @@ class MainActivity : Activity() {
                                         Toast.makeText(this, "Your post was published.", Toast.LENGTH_SHORT).show()
                                     }
                                 } catch (error: Exception) {
-                                    runOnUiThread {
-                                        Toast.makeText(this, error.message ?: "Could not publish your post.", Toast.LENGTH_LONG).show()
-                                    }
+                                    if (uploadedPaths.isNotEmpty()) runCatching { ProfileRepository.gateway("media_upload_discard", JSONObject().put("media_paths", JSONArray(uploadedPaths))) }
+                                    runOnUiThread { Toast.makeText(this, error.message ?: "Could not publish your post.", Toast.LENGTH_LONG).show() }
                                 }
                             }.start()
                         }

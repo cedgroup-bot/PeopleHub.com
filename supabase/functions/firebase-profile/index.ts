@@ -1,6 +1,6 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { createRemoteJWKSet, jwtVerify } from "jose";
-import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
@@ -37,6 +37,37 @@ async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any,
   return (data ?? []).length > 0;
 }
 
+
+/** Attach safe public profile fields to post cards without exposing Firebase identity or email. */
+async function attachPostAuthors(
+  admin: SupabaseClient<any, "public", any>,
+  posts: Array<Record<string, unknown>>,
+): Promise<Array<Record<string, unknown>>> {
+  const authorIds = [...new Set(posts.map((post) => String(post.author_id ?? "")).filter(Boolean))];
+  if (!authorIds.length) return posts;
+  const { data, error } = await admin.from("profiles")
+    .select("id,display_name,username,avatar_url")
+    .in("id", authorIds);
+  if (error) throw error;
+  const byId = new Map((data ?? []).map((profile) => [profile.id, profile]));
+  return posts.map((post) => ({ ...post, author: byId.get(String(post.author_id ?? "")) ?? null }));
+}
+
+/** Attach short-lived signed image URLs only after post visibility has been enforced. */
+async function attachPostMedia(admin: SupabaseClient<any, "public", any>, posts: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
+  const ids = posts.map((post) => String(post.id ?? "")).filter(Boolean);
+  if (!ids.length) return posts.map((post) => ({ ...post, media: [] }));
+  const { data: rows, error } = await admin.from("post_media").select("id,post_id,storage_path,media_type,position,created_at").in("post_id", ids).order("position", { ascending: true });
+  if (error) throw error;
+  const byPost = new Map<string, Array<Record<string, unknown>>>();
+  for (const row of rows ?? []) {
+    const bucket = row.media_type === "video" ? "peoplehub-videos" : "peoplehub-post-media";
+    const { data: signed, error: signError } = await admin.storage.from(bucket).createSignedUrl(row.storage_path, 3600);
+    if (signError || !signed?.signedUrl) throw signError ?? new Error("Could not sign post media URL.");
+    const list = byPost.get(row.post_id) ?? []; list.push({ ...row, url: signed.signedUrl }); byPost.set(row.post_id, list);
+  }
+  return posts.map((post) => ({ ...post, media: byPost.get(String(post.id ?? "")) ?? [] }));
+}
 async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: string) {
   return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
 }
@@ -97,6 +128,25 @@ Deno.serve(async (req: Request) => {
   let currentProfile = profile;
   if (!currentProfile && action !== "profile_get") {
     return json(409, { error: "Create your PeopleHub profile before using social features." });
+  }
+
+  if (action === "media_upload_prepare") {
+    const uploadValidation = validatePostMediaUpload(input);
+    if (!uploadValidation.ok) return json(400, { error: uploadValidation.error });
+    const { mimeType, sizeBytes, extension } = uploadValidation;
+    const storagePath = `${uid}/${crypto.randomUUID()}.${extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-post-media").createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) { console.error("Post image upload preparation failed", error?.message); return json(500, { error: "Could not prepare a secure photo upload." }); }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token, mime_type: mimeType, max_size_bytes: 8 * 1024 * 1024 });
+  }
+
+  if (action === "media_upload_discard") {
+    const checked = validatePostMediaPaths(input.media_paths, uid);
+    if (!checked.ok) return json(400, { error: checked.error });
+    if (!checked.paths.length) return json(200, { discarded: 0 });
+    const { error } = await admin.storage.from("peoplehub-post-media").remove(checked.paths);
+    if (error) return json(500, { error: "Could not clean up unused uploaded photos." });
+    return json(200, { discarded: checked.paths.length });
   }
 
   if (action === "profile_get") {
@@ -351,6 +401,18 @@ Deno.serve(async (req: Request) => {
     if (!destination.ok) return json(400, { error: destination.error });
     const { destinationType, destinationId } = destination;
     const insert: Record<string, unknown> = { author_id: currentProfile.id, body, visibility, page_id: null, group_id: null };
+    const mediaValidation = validatePostMediaPaths(input.media_paths, uid);
+    if (!mediaValidation.ok) return json(400, { error: mediaValidation.error });
+    const mediaPaths = mediaValidation.paths;
+    for (const path of mediaPaths) {
+      const { data: file, error: fileError } = await admin.storage.from("peoplehub-post-media").info(path);
+      if (fileError || !file) return json(400, { error: "One of the uploaded photos is missing." });
+      const fileInfo = file as unknown as Record<string, unknown>;
+      const metadata = isRecord(fileInfo.metadata) ? fileInfo.metadata : {};
+      const fileSize = Number(fileInfo.size ?? metadata.size ?? 0);
+      const fileMime = String(fileInfo.contentType ?? metadata.mimetype ?? metadata.contentType ?? "");
+      if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > 8 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(fileMime)) return json(400, { error: "An uploaded photo has an unsupported format or size." });
+    }
     if (destinationType !== "profile") {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) {
         return json(400, { error: "A valid destination_id is required." });
@@ -376,7 +438,23 @@ Deno.serve(async (req: Request) => {
       console.error("Post creation failed", error?.code ?? "unknown");
       return json(500, { error: "Could not publish your post." });
     }
-    return json(201, { post: created });
+    if (mediaPaths.length) {
+      const rows = mediaPaths.map((storagePath, position) => ({ post_id: created.id, uploader_id: currentProfile.id, storage_path: storagePath, media_type: "image", position }));
+      const { error: mediaError } = await admin.from("post_media").insert(rows);
+      if (mediaError) {
+        console.error("Post media metadata insert failed", mediaError.code);
+        await admin.from("posts").delete().eq("id", created.id).eq("author_id", currentProfile.id);
+        await admin.storage.from("peoplehub-post-media").remove(mediaPaths);
+        return json(500, { error: "Your post could not be completed because its photos could not be attached." });
+      }
+    }
+    try {
+      const withMedia = await attachPostMedia(admin, [{ ...created, author: { id: currentProfile.id, display_name: currentProfile.display_name, username: currentProfile.username, avatar_url: currentProfile.avatar_url } }]);
+      return json(201, { post: withMedia[0] });
+    } catch (mediaError) {
+      console.error("New post media signing failed", mediaError);
+      return json(201, { post: { ...created, author: { id: currentProfile.id, display_name: currentProfile.display_name, username: currentProfile.username, avatar_url: currentProfile.avatar_url }, media: [] } });
+    }
   }
 
   if (action === "page_feed_read" || action === "group_feed_read") {
@@ -422,7 +500,29 @@ Deno.serve(async (req: Request) => {
       }
       visiblePosts = filtered;
     }
-    return json(200, { posts: visiblePosts });
+    try {
+      const enrichedPosts = await attachPostAuthors(admin, visiblePosts as Array<Record<string, unknown>>);
+      const withMedia = await attachPostMedia(admin, enrichedPosts);
+      return json(200, { posts: withMedia });
+    } catch (authorError) {
+      console.error("Destination post author lookup failed", authorError);
+      return json(500, { error: "Could not load post authors." });
+    }
+  }
+
+  if (action === "profile_posts_read") {
+    const { data: ownPosts, error } = await admin.from("posts").select(POST_FIELDS)
+      .eq("author_id", currentProfile.id).is("deleted_at", null)
+      .order("created_at", { ascending: false }).limit(50);
+    if (error) return json(500, { error: "Could not load your profile posts." });
+    try {
+      const posts = await attachPostAuthors(admin, (ownPosts ?? []) as Array<Record<string, unknown>>);
+      const withMedia = await attachPostMedia(admin, posts);
+      return json(200, { posts: withMedia });
+    } catch (authorError) {
+      console.error("Profile post author lookup failed", authorError);
+      return json(500, { error: "Could not load your profile posts." });
+    }
   }
 
   if (action === "feed_read") {
@@ -525,7 +625,14 @@ Deno.serve(async (req: Request) => {
       my_reaction: myReactions.get(String(post.id)) ?? null,
       comment_count: commentCounts.get(String(post.id)) ?? 0,
     }));
-    return json(200, { posts: enrichedFeed });
+    try {
+      const postsWithAuthors = await attachPostAuthors(admin, enrichedFeed as Array<Record<string, unknown>>);
+      const withMedia = await attachPostMedia(admin, postsWithAuthors);
+      return json(200, { posts: withMedia });
+    } catch (authorError) {
+      console.error("Feed post author lookup failed", authorError);
+      return json(500, { error: "Could not load post authors." });
+    }
   }
 
 
@@ -541,7 +648,14 @@ Deno.serve(async (req: Request) => {
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
     catch (accessError) { console.error("Post access check failed", accessError); return json(500, { error: "Could not verify post access." }); }
     if (!allowed) return json(404, { error: "Post not found." });
-    return json(200, { post });
+    try {
+      const withAuthors = await attachPostAuthors(admin, [post as Record<string, unknown>]);
+      const withMedia = await attachPostMedia(admin, withAuthors);
+      return json(200, { post: withMedia[0] });
+    } catch (mediaError) {
+      console.error("Post media lookup failed", mediaError);
+      return json(500, { error: "Could not load post media." });
+    }
   }
 
   if (action === "post_repost") {
