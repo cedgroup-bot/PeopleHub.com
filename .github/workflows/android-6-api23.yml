@@ -75,8 +75,6 @@ jobs:
       - name: Install and cold-start on Android 6.0 (API 23)
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          # GitHub-hosted Linux runners do not expose KVM. Android 6's x86
-          # emulator requires explicit TCG software CPU emulation in this environment.
           ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 23
@@ -86,17 +84,19 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           disable-animations: true
           script: |
-            set -euo pipefail
+            # This action executes the supplied script with /bin/sh, not Bash.
+            # Keep the smoke test POSIX-shell compatible.
+            set -eu
             adb wait-for-device
             boot_completed=""
-            for attempt in {1..60}; do
+            for attempt in $(seq 1 60); do
               boot_completed="$(adb shell getprop sys.boot_completed | tr -d '\r')"
-              if [[ "$boot_completed" == "1" ]]; then
+              if [ "$boot_completed" = "1" ]; then
                 break
               fi
               sleep 5
             done
-            if [[ "$boot_completed" != "1" ]]; then
+            if [ "$boot_completed" != "1" ]; then
               echo "Android 6 emulator did not finish booting."
               adb logcat -d -t 4000 > api23-logcat.txt || true
               exit 1
