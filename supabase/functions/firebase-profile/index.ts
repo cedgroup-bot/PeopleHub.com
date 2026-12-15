@@ -310,15 +310,20 @@ Deno.serve(async (req: Request) => {
     }
 
     if (decision === "reject") {
-      const { error } = await admin.from("group_members").delete()
-        .eq("id", memberId).eq("group_id", groupId).eq("status", "pending");
+      const { data: deleted, error } = await admin.from("group_members").delete()
+        .eq("id", memberId).eq("group_id", groupId).eq("status", "pending").select("id").maybeSingle();
       if (error) return json(500, { error: "Could not reject this Group request." });
+      if (!deleted) return json(409, { error: "This membership request is no longer pending." });
       return json(200, { rejected: true });
     }
     const status = decision === "approve" ? "active" : "banned";
-    const { data: updated, error } = await admin.from("group_members").update({ status })
-      .eq("id", memberId).eq("group_id", groupId).select("id,group_id,user_id,role,status,created_at").maybeSingle();
-    if (error || !updated) return json(500, { error: "Could not update Group membership." });
+    let updateQuery = admin.from("group_members").update({ status })
+      .eq("id", memberId).eq("group_id", groupId);
+    if (decision === "approve") updateQuery = updateQuery.eq("status", "pending");
+    const { data: updated, error } = await updateQuery
+      .select("id,group_id,user_id,role,status,created_at").maybeSingle();
+    if (error) return json(500, { error: "Could not update Group membership." });
+    if (!updated) return json(409, { error: "This Group membership changed before your decision could be saved." });
     return json(200, { membership: updated, approved: decision === "approve", banned: decision === "ban" });
   }
 
