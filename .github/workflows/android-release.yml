@@ -130,6 +130,20 @@ jobs:
           # historical releases that may be missing or stale.
           BASELINE_TAG="$(gh release view --repo "$TARGET_REPO" --json tagName --jq '.tagName')"
           test -n "$BASELINE_TAG" || { echo "::error::Could not identify latest production release."; exit 1; }
+
+          # Enforce monotonic Android versioning before any APK can be published.
+          BASELINE_NOTES="$(gh release view "$BASELINE_TAG" --repo "$TARGET_REPO" --json body --jq '.body')"
+          BASELINE_CODE="$(printf '%s\\n' "$BASELINE_NOTES" | sed -nE 's/^[[:space:]]*versionCode:[[:space:]]*([0-9]+).*$/\\1/p' | head -n 1)"
+          CANDIDATE_CODE="${{ steps.version.outputs.version_code }}"
+          if ! [[ "$BASELINE_CODE" =~ ^[0-9]+$ ]] || ! [[ "$CANDIDATE_CODE" =~ ^[0-9]+$ ]]; then
+            echo "::error::Cannot safely compare candidate and production versionCode. Release blocked."
+            exit 1
+          fi
+          if (( CANDIDATE_CODE <= BASELINE_CODE )); then
+            echo "::error::Candidate versionCode $CANDIDATE_CODE must be greater than production $BASELINE_CODE ($BASELINE_TAG). Release blocked."
+            exit 1
+          fi
+
           gh release download "$BASELINE_TAG" --repo "$TARGET_REPO" --pattern PeopleHub.apk --dir "$BASELINE_DIR"
           BASELINE_APK="$BASELINE_DIR/PeopleHub.apk"
           test -s "$BASELINE_APK" || { echo "::error::Latest production release $BASELINE_TAG has no PeopleHub.apk."; exit 1; }
