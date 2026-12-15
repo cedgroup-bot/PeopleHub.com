@@ -734,7 +734,17 @@ Deno.serve(async (req: Request) => {
         .select("id,post_id,author_id,body,created_at")
         .eq("post_id", postId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
       if (error) { console.error("Comment read failed", error.code); return json(500, { error: "Could not load comments." }); }
-      return json(200, { comments: data ?? [] });
+      const commentRows = data ?? [];
+      const authorIds = [...new Set(commentRows.map((comment) => String(comment.author_id ?? "")).filter(Boolean))];
+      const { data: authors, error: authorError } = authorIds.length
+        ? await admin.from("profiles").select("id,display_name,username,avatar_url").in("id", authorIds)
+        : { data: [], error: null };
+      if (authorError) { console.error("Comment author lookup failed", authorError.code); return json(500, { error: "Could not load comment authors." }); }
+      const authorById = new Map((authors ?? []).map((author) => [author.id, author]));
+      return json(200, { comments: commentRows.map((comment) => ({
+        ...comment,
+        author: authorById.get(String(comment.author_id ?? "")) ?? null,
+      })) });
     }
 
     if (action === "comment_create") {
