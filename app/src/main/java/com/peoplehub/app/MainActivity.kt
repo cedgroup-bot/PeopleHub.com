@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Canvas
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
@@ -17,6 +18,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.Toast
 import android.widget.LinearLayout
+import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
@@ -74,6 +76,7 @@ class MainActivity : Activity() {
     private var channelVideos: List<JSONObject> = emptyList()
     private var channelVideosLoading = false
     private var channelVideosError: String? = null
+    private val draftPostImages = mutableListOf<Uri>()
 
     override fun onResume() {
         super.onResume()
@@ -487,6 +490,18 @@ class MainActivity : Activity() {
         return tile
     }
 
+    private fun postMediaImage(url: String): ImageView {
+        val image = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(pale); contentDescription = "Post photo"; tag = url }
+        Thread {
+            val bitmap = try {
+                val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 12000; readTimeout = 20000 }
+                try { connection.inputStream.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) } }
+                finally { connection.disconnect() }
+            } catch (_: Exception) { null }
+            if (bitmap != null) runOnUiThread { if (image.tag == url) image.setImageBitmap(bitmap) }
+        }.start()
+        return image
+    }
     private fun postCard(post: JSONObject) {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -509,10 +524,19 @@ class MainActivity : Activity() {
         names.addView(label("$timestamp · $audience", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
         author.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(author)
-        card.addView(label(post.optString("body"), 15, ink).apply {
+        val postBody = post.optString("body")
+        if (postBody.isNotBlank()) card.addView(label(postBody, 15, ink).apply {
             setPadding(0, dp(15), 0, dp(13))
             setLineSpacing(dp(2).toFloat(), 1f)
         })
+        val mediaItems = post.optJSONArray("media") ?: JSONArray()
+        for (index in 0 until mediaItems.length()) {
+            val media = mediaItems.optJSONObject(index) ?: continue
+            val mediaUrl = media.optString("url")
+            if (media.optString("media_type") == "image" && mediaUrl.startsWith("https://")) {
+                card.addView(postMediaImage(mediaUrl), LinearLayout.LayoutParams(-1, dp(230)).apply { topMargin = dp(4); bottomMargin = dp(8) })
+            }
+        }
         val reactionCounts = post.optJSONObject("reaction_counts") ?: JSONObject()
         var totalReactions = 0
         val reactionKeys = reactionCounts.keys()
@@ -811,8 +835,31 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Android API; retained for the current Activity-based picker.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 7201 || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == 7202) {
+            val picked = mutableListOf<Uri>()
+            data.clipData?.let { clip -> for (index in 0 until clip.itemCount) picked.add(clip.getItemAt(index).uri) }
+            data.data?.let { if (picked.isEmpty()) picked.add(it) }
+            if (picked.isEmpty()) return
+            for (uri in picked) {
+                if (draftPostImages.size >= 4) break
+                if (draftPostImages.contains(uri)) continue
+                val mime = contentResolver.getType(uri)?.lowercase()?.substringBefore(";")
+                var size = -1L
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) size = cursor.getLong(0) }
+                if (mime !in setOf("image/jpeg", "image/png", "image/webp") || size !in 1..(8L * 1024L * 1024L)) {
+                    Toast.makeText(this, "Skipped an unsupported photo. Use JPEG, PNG, or WebP under 8 MB.", Toast.LENGTH_LONG).show()
+                    continue
+                }
+                runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                draftPostImages.add(uri)
+            }
+            if (picked.size > draftPostImages.size && draftPostImages.size >= 4) Toast.makeText(this, "A post can contain up to four photos.", Toast.LENGTH_SHORT).show()
+            if (selected == "Create post") render()
+            return
+        }
+        if (requestCode != 7201) return
+        val uri = data.data ?: return
         val mime = contentResolver.getType(uri) ?: "video/mp4"
         var size = -1L
         contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -1416,6 +1463,17 @@ class MainActivity : Activity() {
                         (audienceButton as? Button)?.text = "Audience: " + visibility.replaceFirstChar { c -> c.uppercase() }
                     }
                     section(audienceButton, Color.WHITE, 1)
+                    section(actionButton("Add photos (up to 4)") {
+                        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        }
+                        startActivityForResult(pick, 7202)
+                    }, Color.WHITE, 1)
+                    if (draftPostImages.isNotEmpty()) {
+                        section(label("${draftPostImages.size} photo(s) selected", 13, teal, true).apply { setPadding(dp(16), dp(10), dp(16), dp(10)) }, Color.WHITE, 1)
+                        section(actionButton("Clear selected photos") { draftPostImages.clear(); render() }, Color.WHITE, 1)
+                    }
                     val destinationType = activeCommunityType ?: "profile"
                     val destinationId = activeCommunity?.optString("id")?.takeIf { destinationType != "profile" }
                     if (destinationId != null) {
@@ -1425,18 +1483,21 @@ class MainActivity : Activity() {
                     }
                     section(actionButton("Publish post") {
                         val body = field.text.toString().trim()
-                        if (body.isEmpty()) {
-                            Toast.makeText(this, "Write something before publishing.", Toast.LENGTH_SHORT).show()
+                        val selectedPhotos = draftPostImages.toList()
+                        if (body.isEmpty() && selectedPhotos.isEmpty()) {
+                            Toast.makeText(this, "Write something or add at least one photo.", Toast.LENGTH_SHORT).show()
                         } else {
+                            Toast.makeText(this, "Publishing your post…", Toast.LENGTH_SHORT).show()
                             Thread {
+                                val uploadedPaths = mutableListOf<String>()
                                 try {
-                                    val created = FeedRepository.createPost(body, visibility, destinationType, destinationId)
+                                    selectedPhotos.forEach { uri -> uploadedPaths.add(PostMediaRepository.upload(this@MainActivity, uri)) }
+                                    val created = FeedRepository.createPost(body, visibility, destinationType, destinationId, uploadedPaths)
                                     runOnUiThread {
+                                        draftPostImages.clear()
                                         if (destinationType == "profile") {
                                             feedPosts = listOf(created) + feedPosts.filterNot { it.optString("id") == created.optString("id") }
-                                            feedLoaded = true
-                                            feedError = null
-                                            selected = "Feed"
+                                            feedLoaded = true; feedError = null; selected = "Feed"
                                         } else {
                                             val key = destinationType + ":" + destinationId
                                             communityFeedCache[key] = listOf(created) + (communityFeedCache[key] ?: emptyList())
@@ -1446,9 +1507,8 @@ class MainActivity : Activity() {
                                         Toast.makeText(this, "Your post was published.", Toast.LENGTH_SHORT).show()
                                     }
                                 } catch (error: Exception) {
-                                    runOnUiThread {
-                                        Toast.makeText(this, error.message ?: "Could not publish your post.", Toast.LENGTH_LONG).show()
-                                    }
+                                    if (uploadedPaths.isNotEmpty()) runCatching { ProfileRepository.gateway("media_upload_discard", JSONObject().put("media_paths", JSONArray(uploadedPaths))) }
+                                    runOnUiThread { Toast.makeText(this, error.message ?: "Could not publish your post.", Toast.LENGTH_LONG).show() }
                                 }
                             }.start()
                         }
