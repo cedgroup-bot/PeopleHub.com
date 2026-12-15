@@ -4,19 +4,21 @@ on:
   pull_request:
     paths:
       - "supabase/functions/firebase-profile/**"
+      - "supabase/functions/video-gateway/**"
       - ".github/workflows/supabase-edge-tests.yml"
   push:
     branches:
       - main
     paths:
       - "supabase/functions/firebase-profile/**"
+      - "supabase/functions/video-gateway/**"
       - ".github/workflows/supabase-edge-tests.yml"
 
 permissions:
   contents: read
 
 jobs:
-  validate-firebase-profile-gateway:
+  validate-supabase-edge-gateways:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,12 +29,18 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: Type check and run validation tests when gateway source exists
-        shell: bash
-        run: |
-          if [[ ! -f supabase/functions/firebase-profile/index.ts ]]; then
-            echo 'Gateway source is not on this branch yet; validation will run when its integration PR adds the source.'
-            exit 0
-          fi
-          deno check --config supabase/functions/firebase-profile/deno.json supabase/functions/firebase-profile/index.ts
-          deno test --config supabase/functions/firebase-profile/deno.json supabase/functions/firebase-profile/validation_test.ts
+      - name: Type check Firebase profile gateway
+        if: hashFiles('supabase/functions/firebase-profile/index.ts') != ''
+        run: deno check supabase/functions/firebase-profile/index.ts
+
+      - name: Run Firebase profile validation tests
+        if: hashFiles('supabase/functions/firebase-profile/validation_test.ts') != ''
+        run: deno test supabase/functions/firebase-profile/validation_test.ts
+
+      - name: Type check video gateway
+        if: hashFiles('supabase/functions/video-gateway/index.ts') != ''
+        run: deno check supabase/functions/video-gateway/index.ts
+
+      - name: Run video gateway contract tests
+        if: hashFiles('supabase/functions/video-gateway/contract_test.ts') != ''
+        run: deno test supabase/functions/video-gateway/contract_test.ts
