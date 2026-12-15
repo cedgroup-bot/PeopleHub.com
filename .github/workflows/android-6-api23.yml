@@ -10,6 +10,7 @@ on:
 jobs:
   api23:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -29,15 +30,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon :app:dependencyInsight --dependency com.google.firebase:firebase-auth --configuration debugRuntimeClasspath | tee firebase-auth-dependency.txt
+          gradle --no-daemon --console=plain :app:dependencyInsight --dependency com.google.firebase:firebase-auth --configuration debugRuntimeClasspath > firebase-auth-dependency.txt 2>&1
           grep -F 'com.google.firebase:firebase-auth:24.0.1' firebase-auth-dependency.txt
           grep -F 'minSdk = 23' app/build.gradle.kts
 
-      - name: Resolve all runtime dependencies and merge manifests
-        run: gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath :app:processDebugMainManifest
+      - name: Resolve runtime dependencies and merge manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath :app:processDebugMainManifest > dependency-manifest.log 2>&1 || {
+            tail -n 180 dependency-manifest.log
+            exit 1
+          }
+          if ! grep -R -F 'com.google.firebase.provider.FirebaseInitProvider' app/build/intermediates/merged_manifest/debug; then
+            echo 'FirebaseInitProvider is missing from the merged debug manifest.'
+            exit 1
+          fi
 
-      - name: Run unit tests and assemble API 23 debug APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gradle --no-daemon --console=plain testDebugUnitTest > unit-tests.log 2>&1; then
+            echo 'Unit-test task failed; relevant diagnostics follow.'
+            grep -n -E -C 3 '(^e: | error:|What went wrong:|Execution failed for task|FAILURE: Build failed|Could not resolve|Could not find|Unresolved reference|Compilation error|tests? failed|AssertionFailedError)' unit-tests.log | tail -n 180 || true
+            tail -n 120 unit-tests.log
+            exit 1
+          fi
+          tail -n 35 unit-tests.log
+
+      - name: Assemble debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gradle --no-daemon --console=plain assembleDebug > assemble-debug.log 2>&1; then
+            echo 'Debug APK assembly failed; relevant diagnostics follow.'
+            grep -n -E -C 3 '(^e: | error:|What went wrong:|Execution failed for task|FAILURE: Build failed|Could not resolve|Could not find|Unresolved reference|Compilation error)' assemble-debug.log | tail -n 180 || true
+            tail -n 120 assemble-debug.log
+            exit 1
+          fi
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Install and cold-start on Android 6.0 (API 23)
         uses: reactivecircus/android-emulator-runner@v2
@@ -60,27 +93,35 @@ jobs:
               sleep 5
             done
             if [[ "$boot_completed" != "1" ]]; then
-              echo "Android 6 emulator connected but Android did not finish booting."
+              echo "Android 6 emulator did not finish booting."
               adb logcat -d -t 4000 > api23-logcat.txt || true
               exit 1
             fi
             adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb logcat -c
             adb shell monkey -p com.peoplehub.app 1
-            sleep 12
-            adb logcat -d -t 4000 > api23-logcat.txt
+            sleep 15
+            adb logcat -d -t 6000 > api23-logcat.txt
             adb shell dumpsys package com.peoplehub.app > api23-package.txt
             adb shell dumpsys activity activities > api23-activities.txt
-            if grep -E 'FATAL EXCEPTION|NoClassDefFoundError|VerifyError|NoSuchMethodError' api23-logcat.txt; then
+            if grep -E 'FATAL EXCEPTION|NoClassDefFoundError|VerifyError|NoSuchMethodError|Unable to start.*com\.peoplehub\.app' api23-logcat.txt; then
               echo 'Android 6 runtime crash detected.'
               exit 1
             fi
-            if ! grep -F 'com.peoplehub.app' api23-activities.txt; then
-              echo 'PeopleHub activity was not present after cold start.'
+            if ! grep -E 'mResumedActivity|topResumedActivity' api23-activities.txt | grep -F 'com.peoplehub.app/'; then
+              echo 'PeopleHub is not the resumed foreground activity after cold start.'
               exit 1
             fi
-            adb shell uiautomator dump /sdcard/peoplehub-ui.xml >/dev/null 2>&1 || true
-            adb pull /sdcard/peoplehub-ui.xml api23-ui.xml >/dev/null 2>&1 || true
-            grep -E 'Log in|Email address|Create a new account' api23-ui.xml || echo 'Login UI text was not matched; inspect api23-ui.xml.'
+            if ! grep -F 'com.google.firebase.provider.FirebaseInitProvider' api23-package.txt; then
+              echo 'Firebase initialization provider is not registered in the installed package.'
+              exit 1
+            fi
+            adb shell uiautomator dump /sdcard/peoplehub-ui.xml >/dev/null 2>&1
+            adb pull /sdcard/peoplehub-ui.xml api23-ui.xml >/dev/null 2>&1
+            if ! grep -E 'Log in|Email address|Create a new account' api23-ui.xml; then
+              echo 'Expected PeopleHub authentication UI was not visible after cold start.'
+              exit 1
+            fi
             grep -E 'versionName|versionCode' api23-package.txt || true
 
       - name: Upload API 23 diagnostics
@@ -90,6 +131,9 @@ jobs:
           name: android-6-api23-diagnostics
           path: |
             firebase-auth-dependency.txt
+            dependency-manifest.log
+            unit-tests.log
+            assemble-debug.log
             api23-logcat.txt
             api23-package.txt
             api23-activities.txt
