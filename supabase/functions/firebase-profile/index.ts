@@ -105,18 +105,34 @@ Deno.serve(async (req: Request) => {
 
     // Preserve existing Supabase-authenticated accounts by linking only an
     // email-confirmed Supabase user to the already-verified Firebase identity.
-    if (email) {
-      const { data: authUsers, error: authUsersError } = await admin.auth.admin.listUsers({
-        page: 1,
-        perPage: 1000,
-      });
-      if (authUsersError) {
-        console.error("Legacy account lookup failed", authUsersError.message);
-        return json(500, { error: "Could not safely link your existing PeopleHub account." });
+    if (!email) {
+      return json(403, { error: "A verified Firebase email address is required to link your PeopleHub account." });
+    }
+    {
+      // Supabase Auth's admin list is paginated. Search beyond the first page
+      // so established accounts are never silently duplicated after 1,000 users.
+      let matchingUser: { id: string; email?: string; email_confirmed_at?: string | null } | null = null;
+      for (let page = 1; page <= 100; page++) {
+        const { data: authUsers, error: authUsersError } = await admin.auth.admin.listUsers({
+          page,
+          perPage: 1000,
+        });
+        if (authUsersError) {
+          console.error("Legacy account lookup failed", authUsersError.message);
+          return json(500, { error: "Could not safely link your existing PeopleHub account." });
+        }
+        const matches = authUsers.users.filter((user) =>
+          user.email?.trim().toLowerCase() === email && !!user.email_confirmed_at
+        );
+        if (matches.length > 1) {
+          return json(409, { error: "Multiple existing accounts match this email. Contact PeopleHub support before linking." });
+        }
+        if (matches.length === 1) {
+          matchingUser = matches[0];
+          break;
+        }
+        if (authUsers.users.length < 1000) break;
       }
-      const matchingUser = authUsers.users.find((user) =>
-        user.email?.trim().toLowerCase() === email && !!user.email_confirmed_at
-      );
       if (matchingUser) {
         const { data: legacyProfile, error: legacyProfileError } = await admin
           .from("profiles").select(PROFILE_FIELDS).eq("id", matchingUser.id).maybeSingle();
