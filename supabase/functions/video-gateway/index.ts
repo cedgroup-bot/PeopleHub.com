@@ -46,13 +46,23 @@ Deno.serve(async (req) => {
    if (infoError || !file) return reply(400, { error: "Uploaded object not found" });
    const mime = String(body.mime_type ?? file.contentType ?? "");
    const actualSize = Number(file.size);
+   const expectedSize = Number(body.size_bytes);
+   const rawDuration = body.duration_seconds;
+   const duration = rawDuration == null ? null : Number(rawDuration);
    if (!["video/mp4", "video/webm", "video/quicktime"].includes(mime) ||
        !Number.isSafeInteger(actualSize) || actualSize <= 0 || actualSize > 52428800 ||
-       (file.contentType && file.contentType !== mime)) {
+       !Number.isSafeInteger(expectedSize) || expectedSize !== actualSize ||
+       (file.contentType && file.contentType !== mime) ||
+       (duration !== null && (!Number.isSafeInteger(duration) || duration < 0))) {
     return reply(400, { error: "Uploaded file validation failed" });
    }
+   const title = String(body.title ?? "").trim();
+   const description = String(body.description ?? "");
+   if (!title || title.length > 200 || description.length > 5000) {
+    return reply(400, { error: "Invalid video title or description" });
+   }
    const { data: profile } = await supabase.from("profiles").select("id").eq("firebase_uid", uid).maybeSingle();
-   const { data, error } = await supabase.from("videos").insert({ owner_firebase_uid: uid, profile_id: profile?.id ?? null, title: String(body.title ?? "").trim().slice(0,200), description: String(body.description ?? "").slice(0,5000), storage_path: path, mime_type: mime, size_bytes: actualSize, duration_seconds: body.duration_seconds == null ? null : Math.max(0, Math.floor(Number(body.duration_seconds))), visibility: body.visibility === "public" ? "public" : "private" }).select().single();
+   const { data, error } = await supabase.from("videos").insert({ owner_firebase_uid: uid, profile_id: profile?.id ?? null, title, description, storage_path: path, mime_type: mime, size_bytes: actualSize, duration_seconds: duration, visibility: body.visibility === "public" ? "public" : "private" }).select().single();
    if (error) return reply(400, { error: error.message });
    return reply(201, { video: data });
   }
