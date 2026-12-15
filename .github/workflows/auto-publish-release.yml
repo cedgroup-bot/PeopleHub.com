@@ -45,8 +45,13 @@ jobs:
           }
           TAG="v$NAME"
           if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            EXISTING_TAG_SHA="$(git rev-list -n 1 "$TAG")"
+            if [ "$EXISTING_TAG_SHA" != "${{ github.event.workflow_run.head_sha }}" ]; then
+              echo "::error::Tag $TAG already points to $EXISTING_TAG_SHA, not this successfully built commit ${{ github.event.workflow_run.head_sha }}. Refusing to reuse or overwrite an immutable release tag."
+              exit 1
+            fi
             echo "tag_exists=true" >> "$GITHUB_OUTPUT"
-            echo "Existing immutable tag $TAG will be reused."
+            echo "Existing tag $TAG already points to the exact successfully built commit."
           else
             echo "tag_exists=false" >> "$GITHUB_OUTPUT"
           fi
