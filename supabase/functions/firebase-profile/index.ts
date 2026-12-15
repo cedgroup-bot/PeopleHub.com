@@ -1,5 +1,5 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
 import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
