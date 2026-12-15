@@ -122,3 +122,16 @@ export function validatePostMediaUpload(input: Record<string, unknown>):
   if (typeof sizeBytes !== "number" || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > 8 * 1024 * 1024) return { ok: false, error: "Each photo must be no larger than 8 MB." };
   return { ok: true, mimeType: mimeType as keyof typeof formats, extension: formats[mimeType as keyof typeof formats], sizeBytes };
 }
+
+/** Accept only a UUID-named avatar/cover object under the authenticated Firebase UID prefix. */
+export function validateProfileMediaPath(
+  input: unknown,
+  firebaseUid: string,
+  mediaKind: unknown,
+): input is string {
+  if (typeof mediaKind !== "string" || (mediaKind !== "avatar" && mediaKind !== "cover")) return false;
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(firebaseUid) || typeof input !== "string" || input.length > 220) return false;
+  const prefix = firebaseUid + "/profile/" + mediaKind + "/";
+  if (!input.startsWith(prefix)) return false;
+  return /^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(input.slice(prefix.length));
+}
