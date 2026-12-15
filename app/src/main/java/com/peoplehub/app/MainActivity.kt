@@ -873,6 +873,24 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == 7203 || requestCode == 7204) {
+            val uri = data.data ?: return
+            val kind = if (requestCode == 7203) "avatar" else "cover"
+            Toast.makeText(this, "Uploading your photo…", Toast.LENGTH_LONG).show()
+            Thread {
+                try {
+                    val updated = ProfileMediaRepository.upload(this, uri, kind)
+                    runOnUiThread {
+                        signedProfile = updated
+                        render()
+                        Toast.makeText(this, "Profile photo updated.", Toast.LENGTH_LONG).show()
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread { Toast.makeText(this, error.message ?: "Photo upload failed.", Toast.LENGTH_LONG).show() }
+                }
+            }.start()
+            return
+        }
         if (requestCode == 7202) {
             val picked = mutableListOf<Uri>()
             data.clipData?.let { clip -> for (index in 0 until clip.itemCount) picked.add(clip.getItemAt(index).uri) }
@@ -933,6 +951,15 @@ class MainActivity : Activity() {
             }.show()
     }
 
+    private fun pickProfileImage(requestCode: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, requestCode)
+    }
+
     private fun profile() {
         heading("Profile", "Your profile, information and posts")
         val coverUrl = signedProfile.optString("cover_url")
@@ -940,7 +967,17 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(225, 235, 245), 12)
         }
         cover.clipToOutline = true
-        page.addView(cover, LinearLayout.LayoutParams(-1, dp(178)).apply {
+        val coverFrame = FrameLayout(this).apply {
+            addView(cover, FrameLayout.LayoutParams(-1, -1))
+            addView(smallButton("Edit cover").apply {
+                setTextColor(Color.WHITE)
+                background = rounded(Color.argb(205, 28, 30, 33), 8)
+                setOnClickListener { pickProfileImage(7204) }
+            }, FrameLayout.LayoutParams(-2, dp(40), Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, dp(12), dp(12))
+            })
+        }
+        page.addView(coverFrame, LinearLayout.LayoutParams(-1, dp(178)).apply {
             leftMargin = dp(12)
             rightMargin = dp(12)
             topMargin = dp(8)
@@ -956,6 +993,11 @@ class MainActivity : Activity() {
         val profileAvatar = if (avatarUrl.startsWith("https://")) postMediaImage(avatarUrl) else circle(82)
         avatarFrame.addView(profileAvatar, LinearLayout.LayoutParams(dp(82), dp(82)))
         details.addView(avatarFrame, LinearLayout.LayoutParams(dp(90), dp(90)))
+        details.addView(smallButton("Change profile photo").apply {
+            setTextColor(teal)
+            background = rounded(softBlue, 8)
+            setOnClickListener { pickProfileImage(7203) }
+        }, LinearLayout.LayoutParams(-2, dp(40)).apply { topMargin = dp(8) })
         val displayName = signedProfile.optString("display_name").ifBlank { "PeopleHub member" }
         val username = signedProfile.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Set your username"
         val bio = signedProfile.optString("bio").ifBlank { "Add a short bio" }
