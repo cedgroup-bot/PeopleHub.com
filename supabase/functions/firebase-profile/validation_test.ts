@@ -81,3 +81,10 @@ Deno.test("post media paths enforce four unique files maximum", () => {
   assertEquals(validatePostMediaPaths([...paths, uid + "/550e8400-e29b-41d4-a716-446655440004.png"], uid).ok, false);
   assertEquals(validatePostMediaPaths([paths[0], paths[0]], uid).ok, false);
 });
+
+Deno.test("photo-only posts are valid but empty posts are rejected", () => {
+  assertEquals(validatePost({ body: " " }).ok, false);
+  assertEquals(validatePost({ body: " ", media_paths: ["firebase-user/550e8400-e29b-41d4-a716-446655440000.jpg"] }), {
+    ok: true, body: "", visibility: "friends",
+  });
+});
