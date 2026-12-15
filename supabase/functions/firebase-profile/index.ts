@@ -927,5 +927,47 @@ Deno.serve(async (req: Request) => {
     return json(201, { message });
   }
 
+  // Preserve the existing notification API used by the current Android app.
+  if (action === "notifications_read") {
+    const limit = typeof input.limit === "number" && Number.isInteger(input.limit) ? input.limit : 100;
+    if (limit < 1 || limit > 100) return json(400, { error: "Notification limit must be between 1 and 100." });
+    const { data: notifications, error } = await admin.from("notifications")
+      .select("id,user_id,actor_id,notification_type,entity_type,entity_id,title,body,metadata,created_at,read_at")
+      .eq("user_id", currentProfile.id).order("created_at", { ascending: false }).limit(limit);
+    if (error) {
+      console.error("Notification read failed", error.code);
+      return json(500, { error: "Could not load notifications." });
+    }
+    return json(200, { notifications: notifications ?? [] });
+  }
+
+  if (action === "notification_mark_read") {
+    const notificationId = typeof input.notification_id === "string" ? input.notification_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(notificationId)) {
+      return json(400, { error: "A valid notification_id is required." });
+    }
+    const { data: updated, error } = await admin.from("notifications")
+      .update({ read_at: new Date().toISOString() })
+      .eq("id", notificationId).eq("user_id", currentProfile.id)
+      .select("id").maybeSingle();
+    if (error) {
+      console.error("Notification mark-read failed", error.code);
+      return json(500, { error: "Could not mark this notification as read." });
+    }
+    if (!updated) return json(404, { error: "Notification not found." });
+    return json(200, { marked_read: true });
+  }
+
+  if (action === "notifications_mark_all_read") {
+    const { data: updated, error } = await admin.from("notifications")
+      .update({ read_at: new Date().toISOString() })
+      .eq("user_id", currentProfile.id).is("read_at", null).select("id");
+    if (error) {
+      console.error("Notification mark-all-read failed", error.code);
+      return json(500, { error: "Could not mark notifications as read." });
+    }
+    return json(200, { marked_read: true, updated_count: updated?.length ?? 0 });
+  }
+
   return json(400, { error: "Unsupported action." });
 });
