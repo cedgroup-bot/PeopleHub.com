@@ -24,7 +24,9 @@ Deno.test("publishing accepts only a matching uploaded object and metadata size"
 });
 
 Deno.test("publishing rejects another user's path, missing object, mismatched size, MIME, and invalid duration", () => {
-  const foreignPath = publishContract(uid, { storage_path: `${otherUid}/x.mp4`, title: "x", mime_type: "video/mp4", size_bytes: 10 }, { size: 10, contentType: "video/mp4" });\n  assertEquals(foreignPath.ok, false);\n  if (!foreignPath.ok) assertEquals(foreignPath.status, 403);
+  const foreignPath = publishContract(uid, { storage_path: `${otherUid}/x.mp4`, title: "x", mime_type: "video/mp4", size_bytes: 10 }, { size: 10, contentType: "video/mp4" });
+  assertEquals(foreignPath.ok, false);
+  if (!foreignPath.ok) assertEquals(foreignPath.status, 403);
   assertEquals(publishContract(uid, { storage_path: video.storage_path }, null).ok, false);
   for (const input of [
     { storage_path: video.storage_path, title: "x", mime_type: "video/mp4", size_bytes: 11 },
