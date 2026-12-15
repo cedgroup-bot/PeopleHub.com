@@ -1,0 +1,97 @@
+export type ProfileUpdates = Record<string, string>;
+
+export function validateProfileUpdates(input: Record<string, unknown>):
+  | { ok: true; updates: ProfileUpdates }
+  | { ok: false; error: string } {
+  const allowed = ["display_name", "bio", "username"] as const;
+  const updates: ProfileUpdates = {};
+  for (const key of allowed) {
+    if (!Object.prototype.hasOwnProperty.call(input, key)) continue;
+    if (typeof input[key] !== "string") return { ok: false, error: `${key} must be text.` };
+    const value = (input[key] as string).trim();
+    const max = key === "bio" ? 160 : key === "username" ? 30 : 80;
+    if (value.length > max || (key !== "bio" && value.length === 0)) {
+      return { ok: false, error: `${key} has an invalid length.` };
+    }
+    if (key === "username" && !/^[a-zA-Z0-9_.]+$/.test(value)) {
+      return { ok: false, error: "Username may contain only letters, numbers, underscores, and periods." };
+    }
+    updates[key] = value;
+  }
+  if (Object.keys(updates).length === 0) {
+    return { ok: false, error: "No supported profile fields were supplied." };
+  }
+  return { ok: true, updates };
+}
+
+export function validatePost(input: Record<string, unknown>):
+  | { ok: true; body: string; visibility: "public" | "friends" }
+  | { ok: false; error: string } {
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (Object.prototype.hasOwnProperty.call(input, "visibility") && typeof input.visibility !== "string") {
+    return { ok: false, error: "Post visibility must be text." };
+  }
+  const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
+  if (!body || body.length > 5000) {
+    return { ok: false, error: "Post text must be between 1 and 5000 characters." };
+  }
+  if (visibility !== "public" && visibility !== "friends") {
+    return { ok: false, error: "Post visibility must be public or friends." };
+  }
+  return { ok: true, body, visibility };
+}
+
+export function validateComment(input: Record<string, unknown>):
+  | { ok: true; body: string }
+  | { ok: false; error: string } {
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (!body || body.length > 2000) return { ok: false, error: "Comment text must be between 1 and 2000 characters." };
+  return { ok: true, body };
+}
+
+export function validateReaction(input: Record<string, unknown>):
+  | { ok: true; reaction: "like" | "love" | "care" | "haha" | "wow" | "sad" | "angry" }
+  | { ok: false; error: string } {
+  const allowed = ["like", "love", "care", "haha", "wow", "sad", "angry"] as const;
+  const reaction = input.reaction === undefined ? "like" : input.reaction;
+  if (typeof reaction !== "string" || !allowed.includes(reaction as typeof allowed[number])) {
+    return { ok: false, error: "Unsupported reaction." };
+  }
+  return { ok: true, reaction: reaction as typeof allowed[number] };
+}
+
+
+export function validatePostDestination(input: Record<string, unknown>):
+  | { ok: true; destinationType: "profile"; destinationId: null }
+  | { ok: true; destinationType: "page" | "group"; destinationId: string }
+  | { ok: false; error: string } {
+  const type = input.destination_type === undefined ? "profile" : input.destination_type;
+  if (type !== "profile" && type !== "page" && type !== "group") {
+    return { ok: false, error: "Destination type must be profile, page, or group." };
+  }
+  if (type === "profile") {
+    if (input.destination_id !== undefined && input.destination_id !== null && input.destination_id !== "") {
+      return { ok: false, error: "Profile posts must not include a destination_id." };
+    }
+    return { ok: true, destinationType: "profile", destinationId: null };
+  }
+  const id = typeof input.destination_id === "string" ? input.destination_id : "";
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+    return { ok: false, error: "A valid destination_id is required." };
+  }
+  return { ok: true, destinationType: type, destinationId: id };
+}
+
+
+export function validateStory(input: Record<string, unknown>):
+  | { ok: true; body: string; visibility: "public" | "friends" }
+  | { ok: false; error: string } {
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (!body || body.length > 1000) return { ok: false, error: "Story text must be between 1 and 1000 characters." };
+  if (Object.prototype.hasOwnProperty.call(input, "visibility") && typeof input.visibility !== "string") {
+    return { ok: false, error: "Story visibility must be text." };
+  }
+  const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
+  if (visibility !== "public" && visibility !== "friends") return { ok: false, error: "Story visibility must be public or friends." };
+  return { ok: true, body, visibility };
+}

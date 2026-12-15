@@ -1,0 +1,4 @@
+project_id = "wzhfgroslejvwlyqhkxj"
+
+[functions.firebase-profile]
+verify_jwt = false

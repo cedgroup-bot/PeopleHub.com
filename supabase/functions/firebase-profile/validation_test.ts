@@ -1,0 +1,67 @@
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { validateComment, validatePost, validatePostDestination, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+
+Deno.test("profile updates accept only supported valid values", () => {
+  assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
+    ok: true, updates: { display_name: "Alex", bio: "Hello" },
+  });
+});
+Deno.test("profile updates reject empty names, overlong bio, unsafe usernames and unknown-only fields", () => {
+  assertEquals(validateProfileUpdates({ display_name: "   " }).ok, false);
+  assertEquals(validateProfileUpdates({ bio: "x".repeat(161) }).ok, false);
+  assertEquals(validateProfileUpdates({ username: "name with spaces" }).ok, false);
+  assertEquals(validateProfileUpdates({ firebase_uid: "attacker" }).ok, false);
+});
+Deno.test("profile updates ignore caller-supplied identity and privilege fields", () => {
+  assertEquals(validateProfileUpdates({ display_name: "Casey", firebase_uid: "someone-else", id: "00000000-0000-0000-0000-000000000000", role: "admin" }), {
+    ok: true, updates: { display_name: "Casey" },
+  });
+});
+Deno.test("username accepts safe punctuation and enforces maximum length", () => {
+  assertEquals(validateProfileUpdates({ username: "casey.dev_01" }), { ok: true, updates: { username: "casey.dev_01" } });
+  assertEquals(validateProfileUpdates({ username: "x".repeat(31) }).ok, false);
+});
+Deno.test("post validation trims text and defaults visibility to friends", () => {
+  assertEquals(validatePost({ body: "  Hello world  " }), { ok: true, body: "Hello world", visibility: "friends" });
+});
+Deno.test("post validation rejects blank, oversized, unsupported and non-string visibility", () => {
+  assertEquals(validatePost({ body: " " }).ok, false);
+  assertEquals(validatePost({ body: "x".repeat(5001) }).ok, false);
+  assertEquals(validatePost({ body: "Hi", visibility: "private" }).ok, false);
+  assertEquals(validatePost({ body: "Hi", visibility: ["public"] }).ok, false);
+});
+Deno.test("post creation ignores caller-provided author identity", () => {
+  assertEquals(validatePost({ body: "A post", visibility: "public", author_id: "attacker", firebase_uid: "attacker" }), {
+    ok: true, body: "A post", visibility: "public",
+  });
+});
+Deno.test("comment validation trims and enforces the 2000 character limit", () => {
+  assertEquals(validateComment({ body: "  Nice post  " }), { ok: true, body: "Nice post" });
+  assertEquals(validateComment({ body: "   " }).ok, false);
+  assertEquals(validateComment({ body: "x".repeat(2000) }).ok, true);
+  assertEquals(validateComment({ body: "x".repeat(2001) }).ok, false);
+});
+Deno.test("reaction validation defaults to like and rejects unsupported values", () => {
+  assertEquals(validateReaction({}), { ok: true, reaction: "like" });
+  assertEquals(validateReaction({ reaction: "love" }), { ok: true, reaction: "love" });
+  assertEquals(validateReaction({ reaction: "admin", user_id: "someone-else" }).ok, false);
+});
+Deno.test("post destinations default to profile and validate Page or Group UUIDs", () => {
+  assertEquals(validatePostDestination({}), { ok: true, destinationType: "profile", destinationId: null });
+  assertEquals(validatePostDestination({ destination_type: "other" }).ok, false);
+  assertEquals(validatePostDestination({ destination_type: "page", destination_id: "not-a-uuid" }).ok, false);
+  assertEquals(validatePostDestination({ destination_type: "group", destination_id: "550e8400-e29b-41d4-a716-446655440000" }), {
+    ok: true, destinationType: "group", destinationId: "550e8400-e29b-41d4-a716-446655440000",
+  });
+  assertEquals(validatePostDestination({ destination_type: "profile", destination_id: "550e8400-e29b-41d4-a716-446655440000" }).ok, false);
+});
+Deno.test("Story validation trims text, defaults audience, and enforces bounds", () => {
+  assertEquals(validateStory({ body: "  A moment  " }), { ok: true, body: "A moment", visibility: "friends" });
+  assertEquals(validateStory({ body: " " }).ok, false);
+  assertEquals(validateStory({ body: "x".repeat(1001) }).ok, false);
+  assertEquals(validateStory({ body: "Hello", visibility: "public" }), { ok: true, body: "Hello", visibility: "public" });
+  assertEquals(validateStory({ body: "Hello", visibility: "private" }).ok, false);
+  assertEquals(validateStory({ body: 123 }).ok, false);
+  assertEquals(validateStory({ body: "Hello", visibility: 123 }).ok, false);
+  assertEquals(validateStory({ body: "Hello", visibility: "friends-only" }).ok, false);
+});
