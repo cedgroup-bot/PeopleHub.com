@@ -927,6 +927,88 @@ Deno.serve(async (req: Request) => {
     return json(201, { message });
   }
 
+  if (action === "video_upload_prepare") {
+    const title = typeof input.title === "string" ? input.title.trim() : "";
+    const description = typeof input.description === "string" ? input.description.trim() : "";
+    const mimeType = typeof input.mime_type === "string" ? input.mime_type : "";
+    const sizeBytes = typeof input.size_bytes === "number" ? input.size_bytes : 0;
+    const visibility = typeof input.visibility === "string" ? input.visibility : "public";
+    if (title.length < 1 || title.length > 120) return json(400, { error: "Video title must be between 1 and 120 characters." });
+    if (description.length > 2000) return json(400, { error: "Video description must be at most 2000 characters." });
+    if (mimeType !== "video/mp4" && mimeType !== "video/webm") return json(400, { error: "Only MP4 and WebM videos are supported." });
+    if (!Number.isInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > 262144000) return json(400, { error: "Video size must be between 1 byte and 250 MiB." });
+    if (visibility !== "public" && visibility !== "private") return json(400, { error: "Visibility must be public or private." });
+    const extension = mimeType === "video/mp4" ? "mp4" : "webm";
+    const storagePath = `${currentProfile.id}/${crypto.randomUUID()}.${extension}`;
+    const { data, error } = await admin.storage.from("peoplehub-videos").createSignedUploadUrl(storagePath);
+    if (error || !data) {
+      console.error("Video signed upload URL creation failed", error?.message);
+      return json(500, { error: "Could not prepare video upload." });
+    }
+    return json(200, { upload: { path: storagePath, signed_url: data.signedUrl, token: data.token }, video: { title, description, mime_type: mimeType, size_bytes: sizeBytes, visibility } });
+  }
+
+  if (action === "video_publish") {
+    const storagePath = typeof input.storage_path === "string" ? input.storage_path : "";
+    const title = typeof input.title === "string" ? input.title.trim() : "";
+    const description = typeof input.description === "string" ? input.description.trim() : "";
+    const mimeType = typeof input.mime_type === "string" ? input.mime_type : "";
+    const sizeBytes = typeof input.size_bytes === "number" ? input.size_bytes : 0;
+    const visibility = typeof input.visibility === "string" ? input.visibility : "public";
+    const pathPrefix = `${currentProfile.id}/`;
+    const fileName = storagePath.startsWith(pathPrefix) ? storagePath.slice(pathPrefix.length) : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(mp4|webm)$/i.test(fileName)) {
+      return json(400, { error: "Storage path is invalid or not owned by this account." });
+    }
+    if (title.length < 1 || title.length > 120 || description.length > 2000) return json(400, { error: "Video title or description is invalid." });
+    if (mimeType !== "video/mp4" && mimeType !== "video/webm") return json(400, { error: "Only MP4 and WebM videos are supported." });
+    if (!Number.isInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > 262144000) return json(400, { error: "Video size is invalid." });
+    if (visibility !== "public" && visibility !== "private") return json(400, { error: "Visibility must be public or private." });
+    const { data: objects, error: objectError } = await admin.storage.from("peoplehub-videos").list(currentProfile.id, { search: fileName, limit: 10 });
+    if (objectError) return json(500, { error: "Could not verify uploaded video." });
+    if (!(objects ?? []).some((object) => object.name === fileName)) return json(409, { error: "Uploaded video was not found in your private storage." });
+    const { data: video, error } = await admin.from("videos").insert({
+      owner_id: currentProfile.id, title, description, storage_path: storagePath,
+      mime_type: mimeType, size_bytes: sizeBytes, visibility,
+    }).select("id,owner_id,title,description,mime_type,size_bytes,visibility,created_at").single();
+    if (error || !video) {
+      console.error("Video metadata publish failed", error?.code);
+      return json(500, { error: "Could not publish video metadata." });
+    }
+    const { data: playback, error: playbackError } = await admin.storage.from("peoplehub-videos").createSignedUrl(storagePath, 3600);
+    return json(201, { video, playback_url: playbackError ? null : playback?.signedUrl ?? null });
+  }
+
+  if (action === "video_list") {
+    const { data: videos, error } = await admin.from("videos")
+      .select("id,owner_id,title,description,storage_path,mime_type,size_bytes,visibility,created_at")
+      .or(`visibility.eq.public,owner_id.eq.${currentProfile.id}`)
+      .order("created_at", { ascending: false }).limit(50);
+    if (error) {
+      console.error("Video list failed", error.code);
+      return json(500, { error: "Could not load videos." });
+    }
+    const results = [];
+    for (const video of videos ?? []) {
+      const { data: signed, error: signedError } = await admin.storage.from("peoplehub-videos").createSignedUrl(video.storage_path, 3600);
+      results.push({ ...video, playback_url: signedError ? null : signed?.signedUrl ?? null });
+    }
+    return json(200, { videos: results });
+  }
+
+  if (action === "video_delete") {
+    const videoId = typeof input.video_id === "string" ? input.video_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(videoId)) return json(400, { error: "A valid video_id is required." });
+    const { data: video, error: lookupError } = await admin.from("videos").select("id,storage_path").eq("id", videoId).eq("owner_id", currentProfile.id).maybeSingle();
+    if (lookupError) return json(500, { error: "Could not verify video ownership." });
+    if (!video) return json(404, { error: "Video not found." });
+    const { error: storageError } = await admin.storage.from("peoplehub-videos").remove([video.storage_path]);
+    if (storageError) return json(500, { error: "Could not remove video media." });
+    const { error: deleteError } = await admin.from("videos").delete().eq("id", videoId).eq("owner_id", currentProfile.id);
+    if (deleteError) return json(500, { error: "Media was removed, but video metadata could not be deleted." });
+    return json(200, { deleted: true });
+  }
+
   // Preserve the existing notification API used by the current Android app.
   if (action === "notifications_read") {
     const limit = typeof input.limit === "number" && Number.isInteger(input.limit) ? input.limit : 100;
