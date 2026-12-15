@@ -76,13 +76,14 @@ object VideoRepository {
             .put("mime_type", mimeType)
             .put("size_bytes", sizeBytes)
             .put("duration_ms", durationMs ?: JSONObject.NULL))
-        val signedUrl = prepared.optString("signed_url").ifBlank {
-            prepared.optString("signedUrl")
+        val signedUrl = prepared.optString("signed_upload_url").ifBlank {
+            prepared.optString("signed_url").ifBlank { prepared.optString("signedUrl") }
         }
+        val uploadToken = prepared.optString("upload_token")
         val storagePath = prepared.optString("storage_path").ifBlank {
             prepared.optString("path")
         }
-        if (signedUrl.isBlank() || storagePath.isBlank()) {
+        if (signedUrl.isBlank() || storagePath.isBlank() || uploadToken.isBlank()) {
             throw IllegalStateException("Video service did not return a signed upload URL and storage path.")
         }
 
@@ -93,6 +94,7 @@ object VideoRepository {
             doOutput = true
             setRequestProperty("Content-Type", mimeType)
             setRequestProperty("x-upsert", "false")
+            setRequestProperty("x-upload-token", uploadToken)
         }
         try {
             val resolver = auth.app.applicationContext.contentResolver
@@ -114,7 +116,7 @@ object VideoRepository {
             .put("description", description.trim())
             .put("mime_type", mimeType)
             .put("size_bytes", sizeBytes)
-            .put("duration_ms", durationMs ?: JSONObject.NULL))
+            .put("duration_seconds", durationMs?.let { (it / 1000L) } ?: JSONObject.NULL))
     }
 
     fun listVideos(): JSONArray = gateway("list").optJSONArray("videos") ?: JSONArray()
@@ -122,7 +124,7 @@ object VideoRepository {
     fun playbackUrl(videoId: String): String {
         require(videoId.isNotBlank()) { "Video ID is required." }
         val result = gateway("playback", JSONObject().put("video_id", videoId))
-        return result.optString("signed_url").ifBlank { result.optString("url") }
+        return result.optString("playback_url").ifBlank { result.optString("signed_url").ifBlank { result.optString("url") } }
             .takeIf { it.isNotBlank() } ?: throw IllegalStateException("Video service did not return a playback URL.")
     }
 
