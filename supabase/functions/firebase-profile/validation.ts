@@ -111,3 +111,14 @@ export function validatePostMediaPaths(input: unknown, firebaseUid: string):
   }
   return { ok: true, paths };
 }
+
+export function validatePostMediaUpload(input: Record<string, unknown>):
+  | { ok: true; mimeType: "image/jpeg" | "image/png" | "image/webp"; extension: "jpg" | "png" | "webp"; sizeBytes: number }
+  | { ok: false; error: string } {
+  const formats = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" } as const;
+  const mimeType = input.mime_type;
+  const sizeBytes = input.size_bytes;
+  if (typeof mimeType !== "string" || !Object.prototype.hasOwnProperty.call(formats, mimeType)) return { ok: false, error: "Choose a JPEG, PNG, or WebP image." };
+  if (typeof sizeBytes !== "number" || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > 8 * 1024 * 1024) return { ok: false, error: "Each photo must be no larger than 8 MB." };
+  return { ok: true, mimeType: mimeType as keyof typeof formats, extension: formats[mimeType as keyof typeof formats], sizeBytes };
+}
