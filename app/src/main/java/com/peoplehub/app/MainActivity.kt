@@ -491,8 +491,15 @@ class MainActivity : Activity() {
         }
         val author = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        val authorProfile = post.optJSONObject("author")
+        val authorId = post.optString("author_id")
+        val authorName = authorProfile?.optString("display_name")?.takeIf { it.isNotBlank() }
+            ?: if (authorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" }
+            else "PeopleHub member"
+        val authorUsername = authorProfile?.optString("username")?.takeIf { it.isNotBlank() }?.let { "@$it" }
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
-        names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · PeopleHub member" else "PeopleHub member", 15, ink, true))
+        names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · $authorName" else authorName, 15, ink, true))
+        if (authorUsername != null) names.addView(label(authorUsername, 11, muted).apply { setPadding(0, dp(2), 0, 0) })
         val audience = if (post.optString("visibility") == "public") "Public" else "Friends"
         val timestamp = post.optString("created_at").replace("T", " ").take(16)
         names.addView(label("$timestamp · $audience", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
