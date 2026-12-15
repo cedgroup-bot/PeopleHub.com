@@ -38,10 +38,7 @@ class AuthActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (FirebaseAuthSession.hasSession(this)) {
-            openApp()
-            return
-        }
+        val hasVerifiedSession = FirebaseAuthSession.hasSession(this)
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility =
@@ -119,9 +116,30 @@ class AuthActivity : Activity() {
         }
         content.addView(resendConfirmation)
         setContentView(scroll)
+        val profileSetupError = intent.getStringExtra("profile_setup_error")
+        if (!profileSetupError.isNullOrBlank()) {
+            message.text = "Your Firebase account is signed in, but PeopleHub could not finish profile setup: $profileSetupError"
+        }
         if (FirebaseAuthSession.hasUnverifiedSession()) {
             message.text = "Your email is not verified yet. Open the verification link, then log in again."
             resendConfirmation.visibility = View.VISIBLE
+        }
+        if (hasVerifiedSession) {
+            submit.isEnabled = false
+            submit.text = "Restoring session…"
+            worker.execute {
+                val profileResult = runCatching { ProfileRepository.ensureCurrentProfile() }
+                runOnUiThread {
+                    if (profileResult.isSuccess) {
+                        openApp()
+                    } else {
+                        submit.isEnabled = true
+                        submit.text = "Log in"
+                        message.text = "Your account is signed in, but PeopleHub profile setup failed: " +
+                            (profileResult.exceptionOrNull()?.message ?: "Please log in again to retry.")
+                    }
+                }
+            }
         }
         // Keep signed-out users eligible for security and feature updates too.
         GitHubReleaseUpdater.check(this)
@@ -176,9 +194,7 @@ class AuthActivity : Activity() {
                 } else {
                     FirebaseAuthSession.signIn(this, address, secret)
                 }
-                // Profile provisioning is attempted after verified Firebase login.
-                // If Supabase rejects the Firebase JWT due to missing role claim/RLS,
-                // keep the user signed in and report the profile issue rather than trapping login.
+                // Resolve the verified Firebase identity to a PeopleHub profile before entry.
                 val profileError = if (!isSignUp && result.has("user")) {
                     try {
                         ProfileRepository.ensureCurrentProfile()
@@ -194,7 +210,11 @@ class AuthActivity : Activity() {
                         // signIn() already refreshed the Firebase user and enforced email verification.
                         // Do not perform a second network refresh before opening the app.
                         if (profileError != null) {
-                            message.text = "Logged in, but profile setup is pending: $profileError"
+                            // Do not enter the app until the verified Firebase identity
+                            // is linked to a PeopleHub profile. Retrying login safely
+                            // repeats the idempotent profile_get operation.
+                            message.text = "Your account is authenticated, but PeopleHub profile setup failed: $profileError Please try logging in again."
+                            return@runOnUiThread
                         }
                         openApp()
                     } else if (isSignUp && result.has("user")) {
