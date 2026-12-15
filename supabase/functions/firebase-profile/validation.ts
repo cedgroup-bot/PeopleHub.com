@@ -95,3 +95,18 @@ export function validateStory(input: Record<string, unknown>):
   if (visibility !== "public" && visibility !== "friends") return { ok: false, error: "Story visibility must be public or friends." };
   return { ok: true, body, visibility };
 }
+
+export function validatePostMediaPaths(input: unknown, firebaseUid: string):
+  | { ok: true; paths: string[] }
+  | { ok: false; error: string } {
+  if (input === undefined || input === null) return { ok: true, paths: [] };
+  if (!Array.isArray(input) || input.length > 4) return { ok: false, error: "A post can contain up to four photos." };
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(firebaseUid)) return { ok: false, error: "Invalid account identity." };
+  const paths: string[] = [];
+  for (const item of input) {
+    if (typeof item !== "string" || item.length > 180 || !item.startsWith(firebaseUid + "/") || !/^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(item.slice(firebaseUid.length + 1))) return { ok: false, error: "An uploaded photo path is invalid or belongs to another account." };
+    if (paths.includes(item)) return { ok: false, error: "Duplicate photo uploads are not allowed." };
+    paths.push(item);
+  }
+  return { ok: true, paths };
+}
