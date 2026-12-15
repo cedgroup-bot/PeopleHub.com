@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
@@ -131,12 +131,9 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "media_upload_prepare") {
-    const mimeType = typeof input.mime_type === "string" ? input.mime_type : "";
-    const sizeBytes = Number(input.size_bytes);
-    const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
-    const extension = extensions[mimeType];
-    if (!extension) return json(400, { error: "Choose a JPEG, PNG, or WebP image." });
-    if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > 8 * 1024 * 1024) return json(400, { error: "Each photo must be no larger than 8 MB." });
+    const uploadValidation = validatePostMediaUpload(input);
+    if (!uploadValidation.ok) return json(400, { error: uploadValidation.error });
+    const { mimeType, sizeBytes, extension } = uploadValidation;
     const storagePath = `${uid}/${crypto.randomUUID()}.${extension}`;
     const { data, error } = await admin.storage.from("peoplehub-post-media").createSignedUploadUrl(storagePath, { upsert: false });
     if (error || !data) { console.error("Post image upload preparation failed", error?.message); return json(500, { error: "Could not prepare a secure photo upload." }); }
