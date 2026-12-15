@@ -290,7 +290,7 @@ class AuthActivity : Activity() {
     }
 
     private fun openApp() {
-        startActivity(Intent(this, MainActivity::class.java))
+        startActivity(Intent(this, MainActivity::class.java).setData(intent.data))
         finish()
     }
 
