@@ -452,6 +452,20 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  if (action === "profile_posts_read") {
+    const { data: ownPosts, error } = await admin.from("posts").select(POST_FIELDS)
+      .eq("author_id", currentProfile.id).is("deleted_at", null)
+      .order("created_at", { ascending: false }).limit(50);
+    if (error) return json(500, { error: "Could not load your profile posts." });
+    try {
+      const posts = await attachPostAuthors(admin, (ownPosts ?? []) as Array<Record<string, unknown>>);
+      return json(200, { posts });
+    } catch (authorError) {
+      console.error("Profile post author lookup failed", authorError);
+      return json(500, { error: "Could not load your profile posts." });
+    }
+  }
+
   if (action === "feed_read") {
     const { data: links, error: friendshipError } = await admin.from("friendships")
       .select("requester_id,addressee_id")
