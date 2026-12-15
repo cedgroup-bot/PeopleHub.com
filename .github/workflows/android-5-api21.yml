@@ -1,0 +1,70 @@
+name: Android 5 API 21 Compatibility
+
+on:
+  push:
+    branches: [ compat/android-5-api21 ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  api21:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Verify Android 5 dependency baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:dependencyInsight --dependency com.google.firebase:firebase-auth --configuration debugRuntimeClasspath | tee firebase-auth-dependency.txt
+          grep -F 'com.google.firebase:firebase-auth:22.3.1' firebase-auth-dependency.txt
+          grep -F 'minSdk = 21' app/build.gradle.kts
+
+      - name: Resolve runtime dependencies and merge manifests
+        run: gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath :app:processDebugMainManifest
+
+      - name: Run unit tests and assemble API 21 debug APK
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Install and cold-start on Android 5.0 (API 21)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 21
+          arch: x86
+          profile: Nexus 5
+          script: |
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell monkey -p com.peoplehub.app 1
+            sleep 15
+            adb shell uiautomator dump /sdcard/peoplehub-ui.xml
+            adb pull /sdcard/peoplehub-ui.xml api21-ui.xml
+            grep -E 'Log in|Email address|Create a new account' api21-ui.xml
+            adb logcat -d -t 4000 > api21-logcat.txt
+            if grep -E 'FATAL EXCEPTION|NoClassDefFoundError|VerifyError|NoSuchMethodError' api21-logcat.txt; then
+              echo 'Android 5 runtime crash detected.'
+              exit 1
+            fi
+            adb shell dumpsys package com.peoplehub.app | grep -E 'versionName|versionCode'
+
+      - name: Upload API 21 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-5-api21-diagnostics
+          path: |
+            firebase-auth-dependency.txt
+            api21-logcat.txt
+          if-no-files-found: ignore
