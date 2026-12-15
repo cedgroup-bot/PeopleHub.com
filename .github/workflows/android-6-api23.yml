@@ -45,27 +45,31 @@ jobs:
           api-level: 23
           arch: x86
           profile: Nexus 5
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          disable-animations: true
           script: |
-            set +e
+            set -euo pipefail
             adb wait-for-device
-            adb shell getprop sys.boot_completed
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            install_status=$?
-            if [[ $install_status -eq 0 ]]; then
-              adb shell monkey -p com.peoplehub.app 1
-              launch_status=$?
-            else
-              launch_status=1
+            boot_completed=""
+            for attempt in {1..60}; do
+              boot_completed="$(adb shell getprop sys.boot_completed | tr -d '\r')"
+              if [[ "$boot_completed" == "1" ]]; then
+                break
+              fi
+              sleep 5
+            done
+            if [[ "$boot_completed" != "1" ]]; then
+              echo "Android 6 emulator connected but Android did not finish booting."
+              adb logcat -d -t 4000 > api23-logcat.txt || true
+              exit 1
             fi
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell monkey -p com.peoplehub.app 1
             sleep 12
-            # Capture diagnostics before optional UI hierarchy commands can fail on older images.
             adb logcat -d -t 4000 > api23-logcat.txt
             adb shell dumpsys package com.peoplehub.app > api23-package.txt
             adb shell dumpsys activity activities > api23-activities.txt
-            if [[ $install_status -ne 0 || $launch_status -ne 0 ]]; then
-              echo "Android 6 install/launch failed (install=$install_status launch=$launch_status)."
-              exit 1
-            fi
             if grep -E 'FATAL EXCEPTION|NoClassDefFoundError|VerifyError|NoSuchMethodError' api23-logcat.txt; then
               echo 'Android 6 runtime crash detected.'
               exit 1
@@ -74,14 +78,9 @@ jobs:
               echo 'PeopleHub activity was not present after cold start.'
               exit 1
             fi
-            # UIAutomator is diagnostic only; its failure must not hide install/launch results.
-            adb shell uiautomator dump /sdcard/peoplehub-ui.xml >/dev/null 2>&1
-            if [[ $? -eq 0 ]]; then
-              adb pull /sdcard/peoplehub-ui.xml api23-ui.xml >/dev/null 2>&1
-              grep -E 'Log in|Email address|Create a new account' api23-ui.xml || echo 'Login UI text was not matched; inspect api23-ui.xml.'
-            else
-              echo 'UI hierarchy dump unavailable on this Android 6 emulator; app launch and crash checks passed.'
-            fi
+            adb shell uiautomator dump /sdcard/peoplehub-ui.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/peoplehub-ui.xml api23-ui.xml >/dev/null 2>&1 || true
+            grep -E 'Log in|Email address|Create a new account' api23-ui.xml || echo 'Login UI text was not matched; inspect api23-ui.xml.'
             grep -E 'versionName|versionCode' api23-package.txt || true
 
       - name: Upload API 23 diagnostics
