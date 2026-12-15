@@ -87,9 +87,13 @@ object VideoRepository {
             throw IllegalStateException("Video service did not return a signed upload URL and storage path.")
         }
 
-        // Supabase Storage signed-upload endpoints require PUT; the signed URL itself
-        // carries the token in its query string. Do not send the token as a custom header.
-        val uploadConnection = (URL(resolveStorageUrl(signedUrl)).openConnection() as HttpURLConnection).apply {
+        // Supabase's signed-upload REST endpoint requires the one-time token as
+        // the token query parameter. createSignedUploadUrl returns the URL and token separately.
+        val uploadBase = resolveStorageUrl(signedUrl)
+        val separator = if (uploadBase.contains("?")) "&" else "?"
+        val authorizedUploadUrl = uploadBase + separator + "token=" +
+            java.net.URLEncoder.encode(uploadToken, Charsets.UTF_8.name())
+        val uploadConnection = (URL(authorizedUploadUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
             connectTimeout = 20000
             readTimeout = 120000
