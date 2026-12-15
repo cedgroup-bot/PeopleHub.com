@@ -939,7 +939,37 @@ class MainActivity : Activity() {
                 infoRow("Username", username) { open("Edit profile") }
                 infoRow("Bio", bio) { open("Edit profile") }
             }
-            else -> section(label("Photos from your posts will appear here when photo publishing is connected.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+            "Photos" -> {
+                if (!profilePostsLoaded && !profilePostsLoading) loadProfilePosts()
+                when {
+                    profilePostsLoading -> section(label("Loading your photos…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                    profilePostsError != null -> {
+                        section(label(profilePostsError ?: "Could not load your photos.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(8)) }, Color.WHITE, 8)
+                        section(actionButton("Try again") { profilePostsLoaded = false; loadProfilePosts() }, Color.WHITE, 1)
+                    }
+                    else -> {
+                        val photos = profilePosts.flatMap { post ->
+                            val media = post.optJSONArray("media") ?: JSONArray()
+                            (0 until media.length()).mapNotNull { media.optJSONObject(it) }
+                                .filter { it.optString("media_type") == "image" && it.optString("url").startsWith("https://") }
+                        }
+                        if (photos.isEmpty()) section(label("Your published photos will appear here.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+                        else {
+                            val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(4)); setBackgroundColor(Color.WHITE) }
+                            photos.chunked(2).forEach { pair ->
+                                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                                pair.forEach { photo ->
+                                    val image = postMediaImage(photo.optString("url"))
+                                    line.addView(image, LinearLayout.LayoutParams(0, dp(170), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+                                }
+                                if (pair.size == 1) line.addView(View(this), LinearLayout.LayoutParams(0, dp(170), 1f))
+                                grid.addView(line)
+                            }
+                            section(grid, Color.WHITE, 8)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -954,7 +984,7 @@ class MainActivity : Activity() {
                     profilePosts = result
                     profilePostsLoading = false
                     profilePostsLoaded = true
-                    if (selected == "Profile" && profileTab == "Posts") render()
+                    if (selected == "Profile" && (profileTab == "Posts" || profileTab == "Photos")) render()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
