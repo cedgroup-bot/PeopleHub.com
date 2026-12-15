@@ -32,32 +32,44 @@ jobs:
           # PEOPLEHUB_RELEASES_TOKEN may be scoped only to the release repository.
       - name: Validate explicit version and tag
         id: version
+        env:
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           FILE="app/build.gradle.kts"
-          CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$FILE" | head -n1)"
-          NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$FILE" | head -n1)"
-          [[ "$CODE" =~ ^[0-9]+$ ]] && [[ "$NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+          CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\\1/p' "$FILE" | head -n1)"
+          NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' "$FILE" | head -n1)"
+          [[ "$CODE" =~ ^[0-9]+$ ]] && [[ "$NAME" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || {
             echo "::error::versionCode and MAJOR.MINOR.PATCH versionName must be explicitly set in app/build.gradle.kts."
             exit 1
           }
           TAG="v$NAME"
-          if git show-ref --verify --quiet "refs/tags/$TAG"; then
-            EXISTING_TAG_SHA="$(git rev-list -n 1 "$TAG")"
-            if [ "$EXISTING_TAG_SHA" != "${{ github.event.workflow_run.head_sha }}" ]; then
-              echo "release_needed=false" >> "$GITHUB_OUTPUT"
-              echo "Existing immutable tag $TAG belongs to $EXISTING_TAG_SHA; this build is not a new app version. Skipping release without modifying the tag."
-              exit 0
-            fi
-            echo "release_needed=true" >> "$GITHUB_OUTPUT"
-            echo "Existing tag $TAG already points to the exact successfully built commit."
-          else
-            echo "release_needed=true" >> "$GITHUB_OUTPUT"
-          fi
           echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          # Do not dispatch a duplicate release if this version is already published.
+          if gh release view "$TAG" --repo cedgroup-bot/PeopleHub-Releases >/dev/null 2>&1; then
+            echo "release_needed=false" >> "$GITHUB_OUTPUT"
+            echo "Production release $TAG already exists; skipping duplicate publish."
+            exit 0
+          fi
+
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            TAG_CODE="$(git show "$TAG:app/build.gradle.kts" | sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\\1/p' | head -n1)"
+            TAG_NAME="$(git show "$TAG:app/build.gradle.kts" | sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' | head -n1)"
+            if [[ "$TAG_CODE" != "$CODE" || "$TAG_NAME" != "$NAME" ]]; then
+              echo "::error::Existing tag $TAG has version metadata $TAG_NAME/$TAG_CODE, but current main has $NAME/$CODE. Refusing to move immutable tag."
+              exit 1
+            fi
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+            echo "release_needed=true" >> "$GITHUB_OUTPUT"
+            echo "Existing immutable tag $TAG has matching version metadata; it will be used for the signed release."
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+            echo "release_needed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Create immutable tag on successfully built commit
         if: ${{ steps.version.outputs.release_needed == 'true' && steps.version.outputs.tag_exists != 'true' }}
