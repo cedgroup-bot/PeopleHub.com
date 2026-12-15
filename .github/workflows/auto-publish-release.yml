@@ -71,3 +71,15 @@ jobs:
           gh auth setup-git
           git push origin "refs/tags/$TAG"
 
+      - name: Dispatch signed release workflow
+        if: ${{ steps.version.outputs.release_needed == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN for signed-release dispatch."; exit 1; }
+          gh workflow run android-release.yml --repo cedgroup-bot/PeopleHub.com --ref main \
+            -f tag="$TAG" -f mandatory=false -f verification_only=false
+          echo "Dispatched Android Signed Release for $TAG."
+
