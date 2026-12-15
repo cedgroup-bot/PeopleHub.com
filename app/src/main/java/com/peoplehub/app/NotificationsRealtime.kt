@@ -10,18 +10,18 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground notification stream.
- * RLS protects row access; the user-specific filter limits subscription events.
+ * Supabase Row Level Security must restrict which notification rows the
+ * authenticated user is allowed to receive.
  */
 object NotificationsRealtime {
     fun start(profileId: String, scope: CoroutineScope, onChange: () -> Unit) {
         scope.launch {
             val channel = SupabaseClientProvider.client.realtime.channel(
                 "peoplehub-notifications-$profileId"
-            ) {}
+            )
 
             val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "notifications"
-                filter = "user_id=eq.$profileId"
             }
 
             inserts.onEach { onChange() }.launchIn(this)
