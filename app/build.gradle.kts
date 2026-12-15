@@ -13,6 +13,7 @@ android {
         // Firebase Authentication 25.0.0 requires Android API 24 or newer.
         minSdk = 24
         targetSdk = 35
+        // Increment versionCode for every installable production update.
         versionCode = 46
         versionName = "1.0.45"
         buildConfigField("String", "SUPABASE_URL", "\"https://wzhfgroslejvwlyqhkxj.supabase.co\"")
