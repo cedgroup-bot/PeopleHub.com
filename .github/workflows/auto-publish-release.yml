@@ -94,7 +94,10 @@ jobs:
       - name: Dispatch signed release workflow
         if: ${{ steps.version.outputs.release_needed == 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
+          # Use this workflow's explicitly permissioned GITHUB_TOKEN for
+          # Actions dispatch. The cross-repository PAT is only for release
+          # repository/tag operations and may not have source Actions access.
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
