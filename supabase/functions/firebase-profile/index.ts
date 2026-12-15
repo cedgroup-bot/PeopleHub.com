@@ -746,20 +746,24 @@ Deno.serve(async (req: Request) => {
       .or(`and(requester_id.eq.${currentProfile.id},addressee_id.eq.${targetId}),and(requester_id.eq.${targetId},addressee_id.eq.${currentProfile.id})`).maybeSingle();
     if (friendError) return json(500, { error: "Could not verify this friend." });
     if (!friend) return json(403, { error: "You can message accepted friends only." });
-    const { data: mine, error: mineError } = await admin.from("chat_participants").select("conversation_id").eq("user_id", currentProfile.id);
-    if (mineError) return json(500, { error: "Could not check existing conversations." });
-    const myIds = (mine ?? []).map((r) => r.conversation_id);
-    const { data: theirs, error: theirsError } = myIds.length ? await admin.from("chat_participants").select("conversation_id").eq("user_id", targetId).in("conversation_id", myIds) : { data: [], error: null };
-    if (theirsError) return json(500, { error: "Could not check existing conversations." });
-    for (const candidate of theirs ?? []) {
-      const { data: members, error: memberError } = await admin.from("chat_participants").select("user_id").eq("conversation_id", candidate.conversation_id);
-      if (memberError) return json(500, { error: "Could not verify conversation participants." });
-      if (members?.length === 2 && members.some((m) => m.user_id === currentProfile.id) && members.some((m) => m.user_id === targetId)) {
-        return json(200, { conversation: { id: candidate.conversation_id }, existing: true });
-      }
+    const [participantA, participantB] = [currentProfile.id, targetId].sort();
+    const { data: existingConversation, error: existingConversationError } = await admin.from("chat_conversations")
+      .select("id,created_at,updated_at")
+      .eq("participant_a", participantA).eq("participant_b", participantB).maybeSingle();
+    if (existingConversationError) return json(500, { error: "Could not check existing conversations." });
+    if (existingConversation) return json(200, { conversation: existingConversation, existing: true });
+
+    // The unique pair index makes this safe when both users create a chat at once.
+    const { data: conversation, error: createError } = await admin.from("chat_conversations")
+      .insert({ created_by: currentProfile.id, participant_a: participantA, participant_b: participantB })
+      .select("id,created_at,updated_at").single();
+    if (createError || !conversation) {
+      const { data: raced, error: raceError } = await admin.from("chat_conversations")
+        .select("id,created_at,updated_at")
+        .eq("participant_a", participantA).eq("participant_b", participantB).maybeSingle();
+      if (!raceError && raced) return json(200, { conversation: raced, existing: true });
+      return json(500, { error: "Could not create this conversation." });
     }
-    const { data: conversation, error: createError } = await admin.from("chat_conversations").insert({ created_by: currentProfile.id }).select("id,created_at,updated_at").single();
-    if (createError || !conversation) return json(500, { error: "Could not create this conversation." });
     const { error: participantError } = await admin.from("chat_participants").insert([
       { conversation_id: conversation.id, user_id: currentProfile.id },
       { conversation_id: conversation.id, user_id: targetId },
