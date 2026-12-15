@@ -532,8 +532,9 @@ class MainActivity : Activity() {
         else author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val authorId = post.optString("author_id")
         val authorName = authorProfile?.optString("display_name")?.takeIf { it.isNotBlank() }
+            ?: authorProfile?.optString("username")?.takeIf { it.isNotBlank() }
             ?: if (authorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" }
-            else "PeopleHub member"
+            else "Member"
         val authorUsername = authorProfile?.optString("username")?.takeIf { it.isNotBlank() }?.let { "@$it" }
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
         names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · $authorName" else authorName, 15, ink, true))
@@ -1648,7 +1649,15 @@ class MainActivity : Activity() {
                         activeComments.isEmpty() -> section(label("No comments yet. Start the conversation.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
                         else -> activeComments.forEach { comment ->
                             val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
-                            row.addView(label("PeopleHub member", 13, ink, true))
+                            val commentAuthor = comment.optJSONObject("author")
+                            val commentAuthorId = comment.optString("author_id")
+                            val commentName = commentAuthor?.optString("display_name")?.takeIf { it.isNotBlank() }
+                                ?: commentAuthor?.optString("username")?.takeIf { it.isNotBlank() }
+                                ?: if (commentAuthorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" } else "Member"
+                            row.addView(label(commentName, 13, ink, true))
+                            commentAuthor?.optString("username")?.takeIf { it.isNotBlank() }?.let {
+                                row.addView(label("@$it", 11, muted).apply { setPadding(0, dp(2), 0, 0) })
+                            }
                             row.addView(label(comment.optString("body"), 14, ink).apply { setPadding(0, dp(5), 0, 0) })
                             row.addView(label(comment.optString("created_at").replace("T", " ").take(16), 11, muted).apply { setPadding(0, dp(4), 0, 0) })
                             section(row, Color.WHITE, 1)
