@@ -256,6 +256,72 @@ Deno.serve(async (req: Request) => {
     return json(200, { membership, existing: false });
   }
 
+  if (action === "group_member_requests" || action === "group_member_decide") {
+    const groupId = typeof input.group_id === "string" ? input.group_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(groupId)) {
+      return json(400, { error: "A valid group_id is required." });
+    }
+    const { data: actor, error: actorError } = await admin.from("group_members")
+      .select("role,status").eq("group_id", groupId).eq("user_id", currentProfile.id).maybeSingle();
+    if (actorError) return json(500, { error: "Could not verify Group management permissions." });
+    if (!actor || actor.status !== "active" || !["owner", "admin", "moderator"].includes(actor.role)) {
+      return json(403, { error: "You do not have permission to manage this Group." });
+    }
+
+    if (action === "group_member_requests") {
+      const { data: requests, error } = await admin.from("group_members")
+        .select("id,user_id,role,status,created_at")
+        .eq("group_id", groupId).eq("status", "pending")
+        .order("created_at", { ascending: true }).limit(100);
+      if (error) return json(500, { error: "Could not load pending Group requests." });
+      const userIds = [...new Set((requests ?? []).map((request) => request.user_id))];
+      const { data: people, error: peopleError } = userIds.length
+        ? await admin.from("profiles").select("id,username,display_name,avatar_url").in("id", userIds)
+        : { data: [], error: null };
+      if (peopleError) return json(500, { error: "Could not load Group request profiles." });
+      const byId = new Map((people ?? []).map((person) => [person.id, person]));
+      return json(200, { requests: (requests ?? []).map((request) => ({ ...request, profile: byId.get(request.user_id) })) });
+    }
+
+    const memberId = typeof input.member_id === "string" ? input.member_id : "";
+    const decision = typeof input.decision === "string" ? input.decision : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(memberId)) {
+      return json(400, { error: "A valid member_id is required." });
+    }
+    if (!["approve", "reject", "ban"].includes(decision)) {
+      return json(400, { error: "Decision must be approve, reject, or ban." });
+    }
+    if (decision === "ban" && !["owner", "admin"].includes(actor.role)) {
+      return json(403, { error: "Only Group owners and admins can ban members." });
+    }
+    const { data: target, error: targetError } = await admin.from("group_members")
+      .select("id,user_id,role,status")
+      .eq("id", memberId).eq("group_id", groupId).maybeSingle();
+    if (targetError) return json(500, { error: "Could not load the Group member." });
+    if (!target) return json(404, { error: "Group member not found." });
+    if (target.role === "owner" || target.user_id === currentProfile.id) {
+      return json(403, { error: "You cannot change this Group membership." });
+    }
+    if (target.role === "admin" && actor.role !== "owner") {
+      return json(403, { error: "Only the Group owner can manage another admin." });
+    }
+    if (decision !== "ban" && target.status !== "pending") {
+      return json(409, { error: "Only pending membership requests can be approved or rejected." });
+    }
+
+    if (decision === "reject") {
+      const { error } = await admin.from("group_members").delete()
+        .eq("id", memberId).eq("group_id", groupId).eq("status", "pending");
+      if (error) return json(500, { error: "Could not reject this Group request." });
+      return json(200, { rejected: true });
+    }
+    const status = decision === "approve" ? "active" : "banned";
+    const { data: updated, error } = await admin.from("group_members").update({ status })
+      .eq("id", memberId).eq("group_id", groupId).select("id,group_id,user_id,role,status,created_at").maybeSingle();
+    if (error || !updated) return json(500, { error: "Could not update Group membership." });
+    return json(200, { membership: updated, approved: decision === "approve", banned: decision === "ban" });
+  }
+
   if (action === "page_list") {
     const { data, error } = await admin.from("page_members")
       .select("role,page:pages(id,name,slug,description,owner_id,created_at)")
