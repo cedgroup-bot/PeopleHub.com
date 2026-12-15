@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileMediaPath, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
