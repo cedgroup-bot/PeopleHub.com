@@ -15,6 +15,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONObject
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val teal = Color.rgb(24, 119, 242)
@@ -29,6 +31,7 @@ class MainActivity : Activity() {
     private var selected = "Feed"
     private var channelFilter = "For you"
     private var profileTab = "Posts"
+    private val dataWorker = Executors.newSingleThreadExecutor()
 
     override fun onResume() {
         super.onResume()
@@ -159,7 +162,8 @@ class MainActivity : Activity() {
         prompt.setOnClickListener { open("Create post") }
         section(composer, Color.WHITE, 8)
         stories()
-        repeat(3) { postCard() }
+        section(label("Loading posts from PeopleHub…", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
+        loadFeedPosts()
     }
 
     private fun stories() {
@@ -222,7 +226,37 @@ class MainActivity : Activity() {
         return tile
     }
 
-    private fun postCard() {
+    private fun loadFeedPosts() {
+        dataWorker.execute {
+            try {
+                val posts = PeopleHubSupabase.fetchFeed(this)
+                runOnUiThread {
+                    if (selected != "Feed") return@runOnUiThread
+                    page.removeViewAt(page.childCount - 1) // remove loading message
+                    if (posts.length() == 0) {
+                        section(label("No posts yet. Create the first post in your community.", 14, muted).apply {
+                            setPadding(dp(16), dp(18), dp(16), dp(18))
+                        }, Color.WHITE, 8)
+                    } else {
+                        for (i in 0 until posts.length()) postCard(posts.optJSONObject(i) ?: JSONObject())
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (selected == "Feed") {
+                        page.removeViewAt(page.childCount - 1)
+                        section(label("Couldn't load Feed: ${e.message ?: "Connection error"}", 14, muted).apply {
+                            setPadding(dp(16), dp(18), dp(16), dp(18))
+                        }, Color.WHITE, 8)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun postCard(post: JSONObject = JSONObject()) {
+        val postId = post.optString("id")
+        val postBody = post.optString("body", "Sharing a moment with the PeopleHub community.")
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(10))
@@ -232,16 +266,14 @@ class MainActivity : Activity() {
         author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
         names.addView(label("PeopleHub member", 15, ink, true))
-        names.addView(label("Just now · Public", 12, muted).apply { setPadding(0, dp(3), 0, 0) })
+        names.addView(label(post.optString("created_at", "Recently") + " · " + post.optString("visibility", "friends"), 12, muted).apply { setPadding(0, dp(3), 0, 0) })
         author.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
         author.addView(label("•••", 18, muted, true))
         card.addView(author)
-        card.addView(label("Sharing a moment with the PeopleHub community.", 15, ink).apply {
+        card.addView(label(postBody, 15, ink).apply {
             setPadding(0, dp(15), 0, dp(13))
             setLineSpacing(dp(2).toFloat(), 1f)
         })
-        card.addView(View(this).apply { background = rounded(Color.rgb(235, 238, 242), 12) },
-            LinearLayout.LayoutParams(-1, dp(205)))
         val actions = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
@@ -250,7 +282,24 @@ class MainActivity : Activity() {
             actions.addView(label(text, 14, muted, true).apply {
                 gravity = Gravity.CENTER
                 background = selectableItemBackgroundBorderless()
-                setOnClickListener { open(if (text == "Comment") "Comments" else text) }
+                setOnClickListener {
+                    when (text) {
+                        "Like" -> {
+                            if (postId.isBlank()) {
+                                android.widget.Toast.makeText(this@MainActivity, "This post has no valid ID.", android.widget.Toast.LENGTH_SHORT).show()
+                            } else dataWorker.execute {
+                                try {
+                                    PeopleHubSupabase.likePost(this@MainActivity, postId)
+                                    runOnUiThread { android.widget.Toast.makeText(this@MainActivity, "Liked.", android.widget.Toast.LENGTH_SHORT).show() }
+                                } catch (e: Exception) {
+                                    runOnUiThread { android.widget.Toast.makeText(this@MainActivity, "Like failed: ${e.message}", android.widget.Toast.LENGTH_LONG).show() }
+                                }
+                            }
+                        }
+                        "Comment" -> open("Comments")
+                        else -> open("Share")
+                    }
+                }
             }, LinearLayout.LayoutParams(0, dp(42), 1f))
         }
         card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
