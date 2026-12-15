@@ -327,17 +327,27 @@ class MainActivity : Activity() {
 
     private fun heading(title: String, note: String? = null) {
         val block = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(16))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(17), dp(16), dp(17))
             setBackgroundColor(Color.WHITE)
         }
-        block.addView(label(title, 23, ink, true).apply {
+        val accent = View(this).apply {
+            background = rounded(teal, 3)
+        }
+        block.addView(accent, LinearLayout.LayoutParams(dp(4), dp(if (note == null) 28 else 42)))
+        val copy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        copy.addView(label(title, 23, ink, true).apply {
             includeFontPadding = false
-            letterSpacing = -0.02f
+            letterSpacing = -0.025f
         })
-        if (note != null) block.addView(label(note, 14, muted).apply {
+        if (note != null) copy.addView(label(note, 13, muted).apply {
             setPadding(0, dp(5), 0, 0)
         })
+        block.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
         section(block, Color.WHITE, 0)
     }
 
@@ -738,13 +748,24 @@ class MainActivity : Activity() {
     }
 
     private fun friendRow(person: JSONObject, action: String, onAction: () -> Unit) {
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); setBackgroundColor(Color.WHITE) }
-        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(Color.WHITE)
+        }
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
         details.addView(label(person.optString("display_name", "PeopleHub member"), 15, ink, true))
-        person.optString("username").takeIf { it.isNotBlank() }?.let { details.addView(label("@" + it, 12, muted)) }
-        details.addView(smallButton(action).apply { setOnClickListener { onAction() } }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(5) })
-        row.addView(circle(54), LinearLayout.LayoutParams(dp(54), dp(54)))
+        person.optString("username").takeIf { it.isNotBlank() }?.let {
+            details.addView(label("@$it", 12, muted).apply { setPadding(0, dp(4), 0, 0) })
+        }
+        row.addView(circle(52), LinearLayout.LayoutParams(dp(52), dp(52)))
         row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(smallButton(action).apply {
+            setOnClickListener { onAction() }
+        }, LinearLayout.LayoutParams(-2, dp(40)))
         section(row, Color.WHITE, 1)
     }
 
