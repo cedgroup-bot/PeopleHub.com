@@ -59,7 +59,7 @@ object NotificationsRepository {
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Prefer", "return=minimal")
+                
             }
         }
         try {
@@ -85,7 +85,7 @@ object NotificationsRepository {
 
 /**
  * Testable repository core. Firebase/profile lookup and HTTP are injected so
- * unit tests can verify the exact authenticated REST requests without network
+ * unit tests can verify the exact authenticated Edge Function requests without network
  * access or a Firebase emulator.
  */
 internal class NotificationsRepositoryCore(
