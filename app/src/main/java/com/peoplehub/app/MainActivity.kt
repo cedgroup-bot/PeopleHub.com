@@ -1749,6 +1749,8 @@ class MainActivity : Activity() {
 
     private fun buildNav() {
         nav.removeAllViews()
+        // Preserve the established five destinations and their order.
+        // This is a visual refinement only; routing and screen IDs stay unchanged.
         listOf("Feed", "Friends", "Channel", "Profile", "Menu").forEach { tab ->
             val active = selected == tab
             val item = LinearLayout(this).apply {
@@ -1756,24 +1758,23 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
-                background = selectableItemBackgroundBorderless()
+                isSelected = active
                 contentDescription = tab
+                background = rounded(if (active) softBlue else Color.WHITE, 12)
                 setOnClickListener { open(tab) }
-                setPadding(0, dp(3), 0, dp(2))
+                setPadding(dp(2), dp(5), dp(2), dp(4))
             }
-            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(25), dp(25)).apply {
                 gravity = Gravity.CENTER
             })
-            item.addView(label(tab, 12, if (active) teal else muted, active).apply {
+            item.addView(label(tab, 11, if (active) teal else muted, active).apply {
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 letterSpacing = 0f
-            }, LinearLayout.LayoutParams(-1, dp(18)))
-            if (active) item.addView(View(this).apply {
-                setBackgroundColor(teal)
-            }, LinearLayout.LayoutParams(dp(30), dp(3)).apply { topMargin = dp(2) })
+                maxLines = 1
+            }, LinearLayout.LayoutParams(-1, dp(17)))
             nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                setMargins(dp(2), 0, dp(2), 0)
+                setMargins(dp(3), dp(2), dp(3), dp(2))
             })
         }
     }
