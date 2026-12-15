@@ -34,8 +34,11 @@ object PostMediaRepository {
             "PeopleHub did not return a secure photo upload grant."
         }
         try {
-            val separator = if (signedUrl.contains("?")) "&" else "?"
-            val uploadUrl = signedUrl + separator + "token=" + URLEncoder.encode(token, "UTF-8")
+            val resolvedUrl = if (signedUrl.startsWith("https://") || signedUrl.startsWith("http://")) signedUrl
+                else BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1" +
+                    (if (signedUrl.startsWith("/")) signedUrl else "/$signedUrl")
+            val separator = if (resolvedUrl.contains("?")) "&" else "?"
+            val uploadUrl = resolvedUrl + separator + "token=" + URLEncoder.encode(token, "UTF-8")
             val connection = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "PUT"
                 connectTimeout = 20000
