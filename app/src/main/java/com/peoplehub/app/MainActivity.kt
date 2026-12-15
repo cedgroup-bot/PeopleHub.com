@@ -67,6 +67,9 @@ class MainActivity : Activity() {
     private val communityFeedCache = mutableMapOf<String, List<JSONObject>>()
     private val communityFeedLoading = mutableSetOf<String>()
     private val communityFeedErrors = mutableMapOf<String, String>()
+    private var channelVideos: List<JSONObject> = emptyList()
+    private var channelVideosLoading = false
+    private var channelVideosError: String? = null
 
     override fun onResume() {
         super.onResume()
