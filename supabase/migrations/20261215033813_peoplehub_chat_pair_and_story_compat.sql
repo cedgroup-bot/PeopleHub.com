@@ -6,17 +6,27 @@ ALTER TABLE public.stories
   ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'friends',
   ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 
--- Preserve existing image/video Stories while allowing text-only Stories.
-ALTER TABLE public.stories
-  ALTER COLUMN storage_path DROP NOT NULL,
-  ALTER COLUMN media_type DROP NOT NULL;
-
+-- Older installations have media columns; fresh installations created by the
+-- text-story migration do not. Make those legacy columns optional only if present.
 DO $$
 BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='stories' AND column_name='storage_path'
+  ) THEN
+    ALTER TABLE public.stories ALTER COLUMN storage_path DROP NOT NULL;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='stories' AND column_name='media_type'
+  ) THEN
+    ALTER TABLE public.stories ALTER COLUMN media_type DROP NOT NULL;
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
-    WHERE conname = 'stories_body_optional_check'
-      AND conrelid = 'public.stories'::regclass
+    WHERE conname='stories_body_optional_check'
+      AND conrelid='public.stories'::regclass
   ) THEN
     ALTER TABLE public.stories
       ADD CONSTRAINT stories_body_optional_check
@@ -25,8 +35,8 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
-    WHERE conname = 'stories_visibility_check'
-      AND conrelid = 'public.stories'::regclass
+    WHERE conname='stories_visibility_check'
+      AND conrelid='public.stories'::regclass
   ) THEN
     ALTER TABLE public.stories
       ADD CONSTRAINT stories_visibility_check
