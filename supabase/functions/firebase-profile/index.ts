@@ -169,8 +169,7 @@ Deno.serve(async (req: Request) => {
   if (action === "profile_media_discard") {
     const mediaKind = input.media_kind;
     const storagePath = typeof input.storage_path === "string" ? input.storage_path : "";
-    const validPath = (mediaKind === "avatar" || mediaKind === "cover") &&
-      new RegExp("^" + uid + "/profile/" + mediaKind + "/[0-9a-f-]{36}[.](jpg|png|webp)$", "i").test(storagePath);
+    const validPath = validateProfileMediaPath(storagePath, uid, mediaKind);
     if (!validPath) return json(400, { error: "Invalid profile photo cleanup request." });
     const { error } = await admin.storage.from("peoplehub-profile-media").remove([storagePath]);
     if (error) return json(500, { error: "Could not clean up the unused profile photo." });
@@ -259,7 +258,7 @@ Deno.serve(async (req: Request) => {
     const mediaKind = input.media_kind;
     const storagePath = typeof input.storage_path === "string" ? input.storage_path : "";
     if (mediaKind !== "avatar" && mediaKind !== "cover") return json(400, { error: "Choose a profile photo or cover photo." });
-    const validPath = new RegExp("^" + uid + "/profile/" + mediaKind + "/[0-9a-f-]{36}[.](jpg|png|webp)$", "i").test(storagePath);
+    const validPath = validateProfileMediaPath(storagePath, uid, mediaKind);
     if (!validPath) return json(400, { error: "This photo upload does not belong to your account." });
     const { data: uploaded, error: downloadError } = await admin.storage.from("peoplehub-profile-media").download(storagePath);
     if (downloadError || !uploaded) return json(400, { error: "The uploaded photo could not be verified. Please try again." });
