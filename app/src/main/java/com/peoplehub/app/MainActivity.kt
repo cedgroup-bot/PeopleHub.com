@@ -991,7 +991,7 @@ class MainActivity : Activity() {
                     profilePostsError = error.message ?: "Could not load your posts."
                     profilePostsLoading = false
                     profilePostsLoaded = true
-                    if (selected == "Profile" && profileTab == "Posts") render()
+                    if (selected == "Profile" && (profileTab == "Posts" || profileTab == "Photos")) render()
                 }
             }
         }.start()
