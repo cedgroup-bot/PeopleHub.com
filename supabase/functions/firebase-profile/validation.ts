@@ -32,8 +32,9 @@ export function validatePost(input: Record<string, unknown>):
     return { ok: false, error: "Post visibility must be text." };
   }
   const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
-  if (!body || body.length > 5000) {
-    return { ok: false, error: "Post text must be between 1 and 5000 characters." };
+  const hasMedia = Array.isArray(input.media_paths) && input.media_paths.length > 0;
+  if ((!body && !hasMedia) || body.length > 5000) {
+    return { ok: false, error: "A post needs text or at least one photo, and text cannot exceed 5000 characters." };
   }
   if (visibility !== "public" && visibility !== "friends") {
     return { ok: false, error: "Post visibility must be public or friends." };
