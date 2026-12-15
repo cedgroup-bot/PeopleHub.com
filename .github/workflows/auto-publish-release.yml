@@ -20,8 +20,7 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):')
+      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout successfully built commit
@@ -72,14 +71,3 @@ jobs:
           gh auth setup-git
           git push origin "refs/tags/$TAG"
 
-      - name: Dispatch signed release workflow
-        if: ${{ success() && steps.version.outputs.release_needed == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          gh workflow run android-release.yml --repo cedgroup-bot/PeopleHub.com --ref main \
-            -f tag="$TAG" \
-            -f mandatory=false \
-            -f verification_only=false
