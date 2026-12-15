@@ -41,12 +41,18 @@ Deno.serve(async (req) => {
   if (action === "publish") {
    const path = String(body.storage_path ?? "");
    if (!path.startsWith(uid + "/")) return reply(403, { error: "Storage ownership mismatch" });
-   const { data: file, error: downloadError } = await supabase.storage.from("peoplehub-videos").download(path);
-   if (downloadError || !file) return reply(400, { error: "Uploaded object not found" });
-   const mime = String(body.mime_type ?? file.type ?? "");
-   if (!["video/mp4", "video/webm", "video/quicktime"].includes(mime) || file.size <= 0 || file.size > 52428800) return reply(400, { error: "Uploaded file validation failed" });
+   // Read object metadata only; never pull a full 50 MB video into Edge Function memory.
+   const { data: file, error: infoError } = await supabase.storage.from("peoplehub-videos").info(path);
+   if (infoError || !file) return reply(400, { error: "Uploaded object not found" });
+   const mime = String(body.mime_type ?? file.contentType ?? "");
+   const actualSize = Number(file.size);
+   if (!["video/mp4", "video/webm", "video/quicktime"].includes(mime) ||
+       !Number.isSafeInteger(actualSize) || actualSize <= 0 || actualSize > 52428800 ||
+       (file.contentType && file.contentType !== mime)) {
+    return reply(400, { error: "Uploaded file validation failed" });
+   }
    const { data: profile } = await supabase.from("profiles").select("id").eq("firebase_uid", uid).maybeSingle();
-   const { data, error } = await supabase.from("videos").insert({ owner_firebase_uid: uid, profile_id: profile?.id ?? null, title: String(body.title ?? "").trim().slice(0,200), description: String(body.description ?? "").slice(0,5000), storage_path: path, mime_type: mime, size_bytes: file.size, duration_seconds: body.duration_seconds == null ? null : Math.max(0, Math.floor(Number(body.duration_seconds))), visibility: body.visibility === "public" ? "public" : "private" }).select().single();
+   const { data, error } = await supabase.from("videos").insert({ owner_firebase_uid: uid, profile_id: profile?.id ?? null, title: String(body.title ?? "").trim().slice(0,200), description: String(body.description ?? "").slice(0,5000), storage_path: path, mime_type: mime, size_bytes: actualSize, duration_seconds: body.duration_seconds == null ? null : Math.max(0, Math.floor(Number(body.duration_seconds))), visibility: body.visibility === "public" ? "public" : "private" }).select().single();
    if (error) return reply(400, { error: error.message });
    return reply(201, { video: data });
   }
