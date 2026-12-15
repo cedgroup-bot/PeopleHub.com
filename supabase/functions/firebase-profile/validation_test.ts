@@ -152,3 +152,12 @@ Deno.test("Story validation accepts public audience and rejects invalid audience
   assertEquals(validateStory({ body: "Hello", visibility: "public" }), { ok: true, body: "Hello", visibility: "public" });
   assertEquals(validateStory({ body: "Hello", visibility: "private" }).ok, false);
 });
+
+Deno.test("Story validation rejects non-string text and non-string visibility", () => {
+  assertEquals(validateStory({ body: 123 }).ok, false);
+  assertEquals(validateStory({ body: "Hello", visibility: 123 }).ok, false);
+});
+
+Deno.test("Story validation rejects unknown extra visibility values", () => {
+  assertEquals(validateStory({ body: "Hello", visibility: "friends-only" }).ok, false);
+});
