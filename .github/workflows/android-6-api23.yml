@@ -49,6 +49,9 @@ jobs:
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell monkey -p com.peoplehub.app 1
             sleep 15
+            adb shell uiautomator dump /sdcard/peoplehub-ui.xml
+            adb pull /sdcard/peoplehub-ui.xml api23-ui.xml
+            grep -E 'Log in|Email address|Create a new account' api23-ui.xml
             adb logcat -d -t 4000 > api23-logcat.txt
             if grep -E 'FATAL EXCEPTION|NoClassDefFoundError|VerifyError|NoSuchMethodError' api23-logcat.txt; then
               echo 'Android 6 runtime crash detected.'
