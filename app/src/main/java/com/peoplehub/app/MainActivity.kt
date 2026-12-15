@@ -1,6 +1,7 @@
 package com.peoplehub.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Canvas
@@ -66,6 +67,9 @@ class MainActivity : Activity() {
     private val communityFeedCache = mutableMapOf<String, List<JSONObject>>()
     private val communityFeedLoading = mutableSetOf<String>()
     private val communityFeedErrors = mutableMapOf<String, String>()
+    private var channelVideos: List<JSONObject> = emptyList()
+    private var channelVideosLoading = false
+    private var channelVideosError: String? = null
 
     override fun onResume() {
         super.onResume()
@@ -707,24 +711,131 @@ class MainActivity : Activity() {
     }
 
     private fun channels() {
-        heading("Channels", "Discover videos and channels from your community.")
-        val filters = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(12), dp(8), dp(12)); setBackgroundColor(Color.WHITE) }
-        listOf("For you", "Following", "Live", "Saved").forEach { value ->
-            filters.addView(label(value, 13, if (channelFilter == value) Color.WHITE else ink, true).apply {
-                gravity = Gravity.CENTER; setPadding(dp(13), dp(10), dp(13), dp(10))
-                background = rounded(if (channelFilter == value) teal else pale, 24)
-                setOnClickListener { channelFilter = value; render() }
-            }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+        heading("Channels", "Upload, browse and play videos from PeopleHub members.")
+        section(actionButton("Upload video (max 50 MB)") {
+            val pick = Intent(Intent.ACTION_GET_CONTENT).apply { type = "video/*"; addCategory(Intent.CATEGORY_OPENABLE) }
+            startActivityForResult(Intent.createChooser(pick, "Choose a video"), 7201)
+        }, Color.WHITE, 8)
+        section(actionButton("Refresh videos") { loadChannelVideos(force = true) }, Color.WHITE, 1)
+        when {
+            channelVideosLoading -> section(label("Loading videos…", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+            channelVideosError != null -> {
+                section(label(channelVideosError ?: "Videos could not be loaded.", 14, muted).apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }, Color.WHITE, 8)
+                section(actionButton("Try again") { loadChannelVideos(force = true) }, Color.WHITE, 1)
+            }
+            channelVideos.isEmpty() -> section(label("No videos yet. Upload the first video to this Channel.", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
+            else -> channelVideos.forEach { video ->
+                val id = video.optString("id")
+                val title = video.optString("title").ifBlank { "PeopleHub video" }
+                val description = video.optString("description")
+                val owner = video.optString("owner_firebase_uid")
+                val mine = owner == com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
+                card.addView(label("▶  PLAY VIDEO", 14, teal, true).apply {
+                    gravity = Gravity.CENTER
+                    background = rounded(softBlue, 12)
+                    setPadding(dp(12), dp(22), dp(12), dp(22))
+                    setOnClickListener {
+                        Thread {
+                            try {
+                                val playback = VideoRepository.playbackUrl(id)
+                                runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(playback))) }
+                            } catch (error: Exception) {
+                                runOnUiThread { Toast.makeText(this@MainActivity, error.message ?: "Playback failed.", Toast.LENGTH_LONG).show() }
+                            }
+                        }.start()
+                    }
+                })
+                card.addView(label(title, 16, ink, true).apply { setPadding(0, dp(12), 0, dp(5)) })
+                if (description.isNotBlank()) card.addView(label(description, 13, muted))
+                val meta = video.optString("created_at").replace("T", " ").take(16)
+                if (meta.isNotBlank()) card.addView(label(meta, 11, muted).apply { setPadding(0, dp(6), 0, 0) })
+                if (mine) card.addView(actionButton("Delete my video") {
+                    AlertDialog.Builder(this@MainActivity).setTitle("Delete video?")
+                        .setMessage("This removes the video and its stored file.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Delete") { _, _ ->
+                            Thread {
+                                try {
+                                    VideoRepository.deleteVideo(id)
+                                    channelVideos = channelVideos.filterNot { it.optString("id") == id }
+                                    runOnUiThread { render(); Toast.makeText(this@MainActivity, "Video deleted.", Toast.LENGTH_SHORT).show() }
+                                } catch (error: Exception) {
+                                    runOnUiThread { Toast.makeText(this@MainActivity, error.message ?: "Delete failed.", Toast.LENGTH_LONG).show() }
+                                }
+                            }.start()
+                        }.show()
+                })
+                section(card, Color.WHITE, 8)
+            }
         }
-        section(filters, Color.WHITE, 8)
-        repeat(3) {
-            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
-            card.addView(View(this@MainActivity).apply { background = rounded(pale, 12) }, LinearLayout.LayoutParams(-1, dp(210)))
-            card.addView(label("▶", 32, muted, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, dp(0)).apply { height = dp(0) })
-            card.addView(label("PeopleHub channel", 15, ink, true).apply { setPadding(0, dp(12), 0, 0); setOnClickListener { open("Channel: PeopleHub") } })
-            card.addView(label("Video preview · Tap to view", 13, muted).apply { setOnClickListener { open("Video: PeopleHub channel") } })
-            section(card, Color.WHITE, 8)
+        if (channelVideos.isEmpty() && !channelVideosLoading && channelVideosError == null) loadChannelVideos()
+    }
+
+    private fun loadChannelVideos(force: Boolean = false) {
+        if (channelVideosLoading) return
+        if (!force && channelVideos.isNotEmpty()) return
+        channelVideosLoading = true
+        channelVideosError = null
+        Thread {
+            try {
+                val json = VideoRepository.listVideos()
+                val items = (0 until json.length()).mapNotNull { json.optJSONObject(it) }
+                runOnUiThread {
+                    channelVideos = items
+                    channelVideosLoading = false
+                    channelVideosError = null
+                    if (selected == "Channel") render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    channelVideosLoading = false
+                    channelVideosError = error.message ?: "Could not load videos."
+                    if (selected == "Channel") render()
+                }
+            }
+        }.start()
+    }
+
+    @Deprecated("Deprecated in Android API; retained for the current Activity-based picker.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 7201 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val mime = contentResolver.getType(uri) ?: "video/mp4"
+        var size = -1L
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) size = cursor.getLong(0)
         }
+        if (size <= 0) {
+            Toast.makeText(this, "Could not determine the video file size.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val titleField = EditText(this).apply { hint = "Video title"; setText(uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "") }
+        AlertDialog.Builder(this).setTitle("Publish video").setView(titleField)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Upload") { _, _ ->
+                val title = titleField.text.toString().trim()
+                if (title.isBlank()) {
+                    Toast.makeText(this, "Enter a video title.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                Toast.makeText(this, "Uploading video…", Toast.LENGTH_LONG).show()
+                Thread {
+                    try {
+                        VideoRepository.upload(uri, title, mimeType = mime, sizeBytes = size)
+                        channelVideos = emptyList()
+                        channelVideosError = null
+                        channelVideosLoading = false
+                        runOnUiThread {
+                            loadChannelVideos(force = true)
+                            Toast.makeText(this, "Video uploaded and published.", Toast.LENGTH_LONG).show()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, error.message ?: "Video upload failed.", Toast.LENGTH_LONG).show() }
+                    }
+                }.start()
+            }.show()
     }
 
     private fun profile() {
