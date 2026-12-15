@@ -500,7 +500,7 @@ class MainActivity : Activity() {
                 finally { connection.disconnect() }
             } catch (_: Exception) { null }
             if (bitmap != null) runOnUiThread { if (image.tag == url) image.setImageBitmap(bitmap) }
-        }.start()
+        }
         return image
     }
     private fun postCard(post: JSONObject) {
