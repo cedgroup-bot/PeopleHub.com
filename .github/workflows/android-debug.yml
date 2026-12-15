@@ -26,17 +26,43 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          {
+            echo '## Android debug build diagnostics'
+            echo
+            echo "- Commit: $(git rev-parse --short HEAD)"
+            echo '- Java:'
+            java -version 2>&1 | head -n 3
+            echo
+            echo '- Gradle:'
+            gradle --version | head -n 8
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
           gradle --no-daemon --stacktrace --info assembleDebug 2>&1 | tee gradle-build.log
-      - name: Print failure diagnostics
+      - name: Publish failure diagnostics to step summary
         if: failure()
         shell: bash
         run: |
+          {
+            echo
+            echo '### Build failure details'
+            if [[ -f gradle-build.log ]]; then
+              echo '#### Gradle failure markers'
+              echo '~~~text'
+              grep -n -E -C 3 '(^e: | error:|What went wrong:|Execution failed for task|FAILURE: Build failed|Could not resolve|Could not find|Unresolved reference|Compilation error)' gradle-build.log | tail -n 180 || true
+              echo '~~~'
+              echo
+              echo '#### Final Gradle output (last 100 lines)'
+              echo '~~~text'
+              tail -n 100 gradle-build.log
+              echo '~~~'
+            else
+              echo 'Gradle output file was not created.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
           if [[ -f gradle-build.log ]]; then
-            echo "::group::Gradle failure diagnostics (last 500 lines)"
-            tail -n 500 gradle-build.log
-            echo "::endgroup::"
-          else
-            echo "::error::Gradle output file was not created."
+            echo '::group::Gradle failure diagnostics (last 300 lines)'
+            tail -n 300 gradle-build.log
+            echo '::endgroup::'
           fi
       # Artifact uploads are paused because this repository's GitHub Actions
       # artifact-storage quota is exhausted. The signed production APK is
@@ -44,5 +70,7 @@ jobs:
       - name: Explain debug artifact availability
         if: success()
         run: |
-          echo "::notice::Debug APK compilation completed. GitHub Actions artifact upload is paused until repository artifact storage is available again."
-          echo "::notice::Use the signed production APK from https://github.com/cedgroup-bot/PeopleHub-Releases/releases for device installation."
+          echo '## Build result' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Debug APK compilation completed successfully.' >> "$GITHUB_STEP_SUMMARY"
+          echo '::notice::Debug APK compilation completed. GitHub Actions artifact upload is paused until repository artifact storage is available again.'
+          echo '::notice::Use the signed production APK from https://github.com/cedgroup-bot/PeopleHub-Releases/releases for device installation.'
