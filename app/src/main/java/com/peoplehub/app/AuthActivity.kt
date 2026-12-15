@@ -116,6 +116,10 @@ class AuthActivity : Activity() {
         }
         content.addView(resendConfirmation)
         setContentView(scroll)
+        val profileSetupError = intent.getStringExtra("profile_setup_error")
+        if (!profileSetupError.isNullOrBlank()) {
+            message.text = "Your Firebase account is signed in, but PeopleHub could not finish profile setup: $profileSetupError"
+        }
         if (FirebaseAuthSession.hasUnverifiedSession()) {
             message.text = "Your email is not verified yet. Open the verification link, then log in again."
             resendConfirmation.visibility = View.VISIBLE
