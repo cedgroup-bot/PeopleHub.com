@@ -12,6 +12,8 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -33,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var page: LinearLayout
     private lateinit var nav: LinearLayout
     private var selected = "Feed"
+    private val screenHistory = ArrayDeque<String>()
     private var channelFilter = "For you"
     private var profileTab = "Posts"
     private var unreadNotificationsCount = 0
@@ -162,7 +165,39 @@ class MainActivity : Activity() {
         return drawable
     }
 
-    private fun open(tab: String) { selected = tab; render() }
+    private fun open(tab: String) {
+        if (selected != tab) screenHistory.addLast(selected)
+        selected = tab
+        render()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (screenHistory.isNotEmpty()) {
+            selected = screenHistory.removeLast()
+            render()
+        } else if (selected != "Feed") {
+            selected = "Feed"
+            render()
+        } else super.onBackPressed()
+    }
+
+    private fun actionButton(text: String, click: () -> Unit): View =
+        smallButton(text).apply { setOnClickListener { click() } }
+
+    private fun infoRow(title: String, subtitle: String, click: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setBackgroundColor(Color.WHITE)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { click() }
+        }
+        row.addView(label(title, 16, ink, true))
+        row.addView(label(subtitle, 13, muted).apply { setPadding(0, dp(5), 0, 0) })
+        section(row, Color.WHITE, 1)
+    }
 
     private fun render() {
         page.removeAllViews()
@@ -318,8 +353,8 @@ class MainActivity : Activity() {
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
         details.addView(label(name, 15, ink, true))
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(smallButton(primary), LinearLayout.LayoutParams(0, dp(42), 1f))
-        buttons.addView(smallButton(secondary), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
+        buttons.addView(smallButton(primary).apply { setOnClickListener { Toast.makeText(this@MainActivity, if (primary == "Confirm") "Friend request action needs the live friends service." else "Friend discovery needs the live friends service.", Toast.LENGTH_LONG).show() } }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        buttons.addView(smallButton(secondary).apply { setOnClickListener { Toast.makeText(this@MainActivity, "Friend list changes need the live friends service.", Toast.LENGTH_LONG).show() } }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
         details.addView(buttons)
         row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
         page.addView(row)
@@ -340,8 +375,8 @@ class MainActivity : Activity() {
             val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
             card.addView(View(this@MainActivity).apply { background = rounded(pale, 12) }, LinearLayout.LayoutParams(-1, dp(210)))
             card.addView(label("▶", 32, muted, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, dp(0)).apply { height = dp(0) })
-            card.addView(label("PeopleHub channel", 15, ink, true).apply { setPadding(0, dp(12), 0, 0) })
-            card.addView(label("Video preview · Tap to view", 13, muted))
+            card.addView(label("PeopleHub channel", 15, ink, true).apply { setPadding(0, dp(12), 0, 0); setOnClickListener { open("Channel: PeopleHub") } })
+            card.addView(label("Video preview · Tap to view", 13, muted).apply { setOnClickListener { open("Video: PeopleHub channel") } })
             section(card, Color.WHITE, 8)
         }
     }
@@ -353,7 +388,7 @@ class MainActivity : Activity() {
         details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
         details.addView(label("Your name", 23, ink, true).apply { setPadding(0, dp(12), 0, dp(4)) })
         details.addView(label("Add a short bio", 15, muted))
-        details.addView(smallButton("Edit profile").apply { setTextColor(Color.WHITE); background = rounded(teal, 8) }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14) })
+        details.addView(smallButton("Edit profile").apply { setTextColor(Color.WHITE); background = rounded(teal, 8); setOnClickListener { open("Edit profile") } }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14) })
         section(details, Color.WHITE)
         val tabs = LinearLayout(this).apply { setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
         listOf("Posts", "About", "Photos").forEach { t ->
@@ -578,25 +613,97 @@ class MainActivity : Activity() {
     }
 
     private fun simpleScreen(title: String) {
-        heading(title, "Everything you need, in one place.")
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(28), dp(36), dp(28), dp(36))
-            setBackgroundColor(Color.WHITE)
+        heading(title, "Open and navigate PeopleHub features.")
+        when {
+            title == "Search" -> {
+                val field = EditText(this).apply { hint = "Search people, posts and channels"; setSingleLine(true) }
+                section(field, Color.WHITE, 8)
+                section(actionButton("Search") {
+                    val q = field.text.toString().trim()
+                    if (q.isEmpty()) Toast.makeText(this, "Enter a search term.", Toast.LENGTH_SHORT).show()
+                    else open("Search results: " + q)
+                }, Color.WHITE, 1)
+                infoRow("Friends", "Find and connect with people") { open("Friends") }
+                infoRow("Channels", "Discover videos and channels") { open("Channel") }
+                infoRow("Groups", "Explore communities") { open("Groups") }
+            }
+            title == "Messenger" -> listOf("Alex Morgan", "Jamie Lee", "Taylor Cruz").forEach {
+                infoRow(it, "Open conversation") { open("Chat: " + it) }
+            }
+            title.startsWith("Chat: ") -> {
+                val field = EditText(this).apply { hint = "Write a message"; minLines = 2 }
+                section(field, Color.WHITE, 8)
+                section(actionButton("Send") {
+                    Toast.makeText(this, if (field.text.isBlank()) "Write a message first." else "Messaging backend is not connected yet.", Toast.LENGTH_LONG).show()
+                }, Color.WHITE, 1)
+            }
+            title == "Create post" || title == "Create story" -> {
+                val field = EditText(this).apply {
+                    hint = if (title == "Create post") "What's on your mind?" else "Add text to your story"
+                    minLines = 4
+                    gravity = Gravity.TOP
+                }
+                section(field, Color.WHITE, 8)
+                section(actionButton(if (title == "Create post") "Publish post" else "Share story") {
+                    Toast.makeText(this, if (field.text.isBlank()) "Add some text first." else "Publishing requires the live PeopleHub data service.", Toast.LENGTH_LONG).show()
+                }, Color.WHITE, 1)
+            }
+            title == "Comments" -> {
+                val field = EditText(this).apply { hint = "Write a comment"; minLines = 2 }
+                section(field, Color.WHITE, 8)
+                section(actionButton("Post comment") {
+                    Toast.makeText(this, if (field.text.isBlank()) "Write a comment first." else "Comments backend is not connected yet.", Toast.LENGTH_LONG).show()
+                }, Color.WHITE, 1)
+            }
+            title == "Pages" || title == "Groups" -> {
+                section(actionButton(if (title == "Pages") "Create a page" else "Create a group") {
+                    open(if (title == "Pages") "Create page" else "Create group")
+                }, Color.WHITE, 8)
+                infoRow("Discover " + title, "Explore public communities") {
+                    Toast.makeText(this, "Live " + title + " data is not connected yet.", Toast.LENGTH_LONG).show()
+                }
+            }
+            title == "Notifications" -> {
+                infoRow("You're all caught up", "New activity will appear here.") { }
+                section(actionButton("Mark all as read") {
+                    Toast.makeText(this, "Notifications service is not connected yet.", Toast.LENGTH_LONG).show()
+                }, Color.WHITE, 8)
+            }
+            title == "Settings" -> {
+                infoRow("Profile", "Edit your profile information") { open("Profile") }
+                infoRow("Security and privacy", "Review account security") { open("Security and privacy") }
+                infoRow("Notifications", "Notification preferences") { open("Notification settings") }
+                infoRow("About PeopleHub", "Application information") { open("About PeopleHub") }
+            }
+            title == "Security and privacy" -> {
+                infoRow("Password and sign-in", "Firebase protects your account sign-in") {
+                    Toast.makeText(this, "Use Forgot password from the sign-in screen.", Toast.LENGTH_LONG).show()
+                }
+                infoRow("Privacy controls", "Profile visibility and data controls") {
+                    Toast.makeText(this, "Privacy controls need the account settings service.", Toast.LENGTH_LONG).show()
+                }
+                infoRow("Log out", "Sign out of this device") { open("Log out") }
+            }
+            title == "Log out" -> section(actionButton("Confirm log out") {
+                Thread {
+                    FirebaseAuthSession.signOut(this)
+                    runOnUiThread {
+                        startActivity(Intent(this, AuthActivity::class.java))
+                        finish()
+                    }
+                }.start()
+            }, Color.WHITE, 8)
+            title == "Search results: " + title.removePrefix("Search results: ") -> {
+                section(label("Search results will appear when the search service is connected.", 15, muted), Color.WHITE, 8)
+            }
+            else -> {
+                section(label(title + " is a working navigation destination. Live content requires its connected data service.", 15, muted).apply {
+                    setPadding(dp(18), dp(20), dp(18), dp(20))
+                }, Color.WHITE, 8)
+                section(actionButton("Back to Feed") { open("Feed") }, Color.WHITE, 1)
+            }
         }
-        panel.addView(label(title.take(1).uppercase(), 30, teal, true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(softBlue, 28)
-            setPadding(dp(22), dp(15), dp(22), dp(15))
-        })
-        panel.addView(label("$title is ready for the next feature step.", 15, muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, 0)
-        })
-        section(panel, Color.WHITE, 8)
     }
-
 
         private fun vectorIcon(name: String, tint: Int): View = object : View(this) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
