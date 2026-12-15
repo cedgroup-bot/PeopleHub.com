@@ -1475,6 +1475,12 @@ class MainActivity : Activity() {
                     path.moveTo(10f, 8.5f); path.lineTo(16f, 12f); path.lineTo(10f, 15.5f); path.close()
                     canvas.drawPath(path, paint)
                 }
+                "Menu" -> {
+                    path.moveTo(3f, 6f); path.lineTo(21f, 6f)
+                    path.moveTo(3f, 12f); path.lineTo(21f, 12f)
+                    path.moveTo(3f, 18f); path.lineTo(21f, 18f)
+                    canvas.drawPath(path, paint)
+                }
                 else -> {
                     canvas.drawCircle(12f, 8f, 3.5f, paint)
                     path.moveTo(4f, 21f); path.cubicTo(4f, 16f, 7f, 14f, 12f, 14f)
@@ -1488,7 +1494,7 @@ class MainActivity : Activity() {
 
     private fun buildNav() {
         nav.removeAllViews()
-        listOf("Feed", "Friends", "Channel", "Profile").forEach { tab ->
+        listOf("Feed", "Friends", "Channel", "Profile", "Menu").forEach { tab ->
             val active = selected == tab
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
