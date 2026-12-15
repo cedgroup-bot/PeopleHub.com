@@ -14,8 +14,8 @@ android {
         minSdk = 23
         targetSdk = 35
         // Increment versionCode for every installable production update.
-        versionCode = 47
-        versionName = "1.0.46"
+        versionCode = 48
+        versionName = "1.0.47"
         buildConfigField("String", "SUPABASE_URL", "\"https://wzhfgroslejvwlyqhkxj.supabase.co\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_KRCvDwVXr1p6qD1ASuUzDg_CCvBAVdH\"")
     }
