@@ -194,7 +194,11 @@ class AuthActivity : Activity() {
                         // signIn() already refreshed the Firebase user and enforced email verification.
                         // Do not perform a second network refresh before opening the app.
                         if (profileError != null) {
-                            message.text = "Logged in, but profile setup is pending: $profileError"
+                            // Do not enter the app until the verified Firebase identity
+                            // is linked to a PeopleHub profile. Retrying login safely
+                            // repeats the idempotent profile_get operation.
+                            message.text = "Your account is authenticated, but PeopleHub profile setup failed: $profileError Please try logging in again."
+                            return@runOnUiThread
                         }
                         openApp()
                     } else if (isSignUp && result.has("user")) {
