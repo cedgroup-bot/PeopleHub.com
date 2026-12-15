@@ -2,7 +2,6 @@ package com.peoplehub.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,25 +24,25 @@ class NotificationsRepositoryCoreTest {
             accessTokenProvider = { "firebase-test-id-token" },
             httpExecutor = { method, path, token, body ->
                 requests += CapturedRequest(method, path, token, body)
-                "[]"
+                """{"notifications":[]}"""
             }
         )
     }
 
     @Test
-    fun loadLatestUsesFirebaseBearerTokenAndScopesQueryToProfile() {
+    fun loadLatestCallsFirebaseVerifiedFunctionWithLimitAndBearerToken() {
         val harness = Harness()
 
         val result = harness.repository.loadLatest(25)
 
         assertEquals(0, result.length())
         val request = harness.requests.single()
-        assertEquals("GET", request.method)
-        assertTrue(request.path.startsWith("notifications?select="))
-        assertTrue(request.path.contains("&user_id=eq.$profileId"))
-        assertTrue(request.path.endsWith("&order=created_at.desc&limit=25"))
+        assertEquals("POST", request.method)
+        assertEquals("firebase-profile", request.path)
         assertEquals(token, request.token)
-        assertNull(request.body)
+        assertNotNull(request.body)
+        assertEquals("notifications_read", request.body!!.optString("action"))
+        assertEquals(25, request.body!!.optInt("limit"))
     }
 
     @Test
@@ -57,21 +56,20 @@ class NotificationsRepositoryCoreTest {
     }
 
     @Test
-    fun markReadPatchesOnlyTheSelectedUsersNotification() {
+    fun markReadSendsOnlyNotificationIdToFirebaseVerifiedFunction() {
         val harness = Harness()
         val notificationId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 
         harness.repository.markRead(notificationId)
 
         val request = harness.requests.single()
-        assertEquals("PATCH", request.method)
-        assertEquals(
-            "notifications?id=eq.$notificationId&user_id=eq.$profileId",
-            request.path
-        )
+        assertEquals("POST", request.method)
+        assertEquals("firebase-profile", request.path)
         assertEquals(token, request.token)
         assertNotNull(request.body)
-        assertTrue(request.body!!.optString("read_at").isNotBlank())
+        assertEquals("notification_mark_read", request.body!!.optString("action"))
+        assertEquals(notificationId, request.body!!.optString("notification_id"))
+        assertEquals(2, request.body!!.length())
     }
 
     @Test
@@ -85,20 +83,18 @@ class NotificationsRepositoryCoreTest {
     }
 
     @Test
-    fun markAllReadOnlyTargetsUnreadRowsForCurrentProfile() {
+    fun markAllReadUsesDedicatedAuthenticatedAction() {
         val harness = Harness()
 
         harness.repository.markAllRead()
 
         val request = harness.requests.single()
-        assertEquals("PATCH", request.method)
-        assertEquals(
-            "notifications?user_id=eq.$profileId&read_at=is.null",
-            request.path
-        )
+        assertEquals("POST", request.method)
+        assertEquals("firebase-profile", request.path)
         assertEquals(token, request.token)
         assertNotNull(request.body)
-        assertTrue(request.body!!.optString("read_at").isNotBlank())
+        assertEquals("notifications_mark_all_read", request.body!!.optString("action"))
+        assertEquals(1, request.body!!.length())
     }
 
     @Test
@@ -106,7 +102,7 @@ class NotificationsRepositoryCoreTest {
         val repository = NotificationsRepositoryCore(
             profileIdProvider = { "" },
             accessTokenProvider = { token },
-            httpExecutor = { _, _, _, _ -> "[]" }
+            httpExecutor = { _, _, _, _ -> """{"notifications":[]}""" }
         )
 
         assertThrows(IllegalArgumentException::class.java) {
