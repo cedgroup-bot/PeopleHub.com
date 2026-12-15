@@ -619,17 +619,20 @@ Deno.serve(async (req: Request) => {
     const storyFields = "id,author_id,body,visibility,created_at,expires_at";
     const [friendStories, publicStories] = await Promise.all([
       admin.from("stories").select(storyFields).gt("expires_at", activeAfter).is("deleted_at", null)
-        .in("author_id", visibleIds).order("created_at", { ascending: true }).limit(100),
+        .in("author_id", visibleIds).order("created_at", { ascending: false }).limit(100),
       // Public Stories must be queried independently; restricting this query to
       // friend IDs accidentally hid public Stories from non-friends.
       admin.from("stories").select(storyFields).eq("visibility", "public")
         .gt("expires_at", activeAfter).is("deleted_at", null)
-        .order("created_at", { ascending: true }).limit(100),
+        .order("created_at", { ascending: false }).limit(100),
     ]);
     if (friendStories.error || publicStories.error) return json(500, { error: "Could not load active Stories." });
     const uniqueStories = new Map<string, any>();
     for (const story of [...(friendStories.data ?? []), ...(publicStories.data ?? [])]) uniqueStories.set(story.id, story);
-    const stories = [...uniqueStories.values()].sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, 100);
+    // Select the newest 100 across both audiences, then restore chronological
+    // order for the Story viewer.
+    const stories = [...uniqueStories.values()]
+      .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100).reverse();
     const filtered = stories.filter((story) =>
       story.author_id === currentProfile.id || story.visibility === "public" || (story.visibility === "friends" && friendIds.includes(story.author_id))
     );
