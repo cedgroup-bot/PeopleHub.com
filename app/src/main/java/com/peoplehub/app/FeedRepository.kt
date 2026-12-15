@@ -5,6 +5,11 @@ import org.json.JSONObject
 
 /** Feed and post operations exposed by the Firebase-authenticated gateway. */
 object FeedRepository {
+    fun readOwnPosts(): List<JSONObject> {
+        val posts = ProfileRepository.gateway("profile_posts_read").optJSONArray("posts") ?: JSONArray()
+        return buildList(posts.length()) { for (i in 0 until posts.length()) posts.optJSONObject(i)?.let(::add) }
+    }
+
     fun readFeed(): List<JSONObject> {
         val posts = ProfileRepository.gateway("feed_read").optJSONArray("posts") ?: JSONArray()
         return buildList(posts.length()) { for (i in 0 until posts.length()) posts.optJSONObject(i)?.let(::add) }
