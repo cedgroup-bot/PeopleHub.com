@@ -1,0 +1,98 @@
+name: Android 6 API 23 Compatibility
+
+on:
+  push:
+    branches: [ compat/android-6-api23, compat/android-6-api23-peoplehub ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  api23:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Verify Firebase Auth is pinned to API 23-compatible 24.0.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:dependencyInsight --dependency com.google.firebase:firebase-auth --configuration debugRuntimeClasspath | tee firebase-auth-dependency.txt
+          grep -F 'com.google.firebase:firebase-auth:24.0.1' firebase-auth-dependency.txt
+          grep -F 'minSdk = 23' app/build.gradle.kts
+
+      - name: Resolve all runtime dependencies and merge manifests
+        run: gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath :app:processDebugMainManifest
+
+      - name: Run unit tests and assemble API 23 debug APK
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Install and cold-start on Android 6.0 (API 23)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 23
+          arch: x86
+          profile: Nexus 5
+          script: |
+            set +e
+            adb wait-for-device
+            adb shell getprop sys.boot_completed
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            install_status=$?
+            if [[ $install_status -eq 0 ]]; then
+              adb shell monkey -p com.peoplehub.app 1
+              launch_status=$?
+            else
+              launch_status=1
+            fi
+            sleep 12
+            # Capture diagnostics before optional UI hierarchy commands can fail on older images.
+            adb logcat -d -t 4000 > api23-logcat.txt
+            adb shell dumpsys package com.peoplehub.app > api23-package.txt
+            adb shell dumpsys activity activities > api23-activities.txt
+            if [[ $install_status -ne 0 || $launch_status -ne 0 ]]; then
+              echo "Android 6 install/launch failed (install=$install_status launch=$launch_status)."
+              exit 1
+            fi
+            if grep -E 'FATAL EXCEPTION|NoClassDefFoundError|VerifyError|NoSuchMethodError' api23-logcat.txt; then
+              echo 'Android 6 runtime crash detected.'
+              exit 1
+            fi
+            if ! grep -F 'com.peoplehub.app' api23-activities.txt; then
+              echo 'PeopleHub activity was not present after cold start.'
+              exit 1
+            fi
+            # UIAutomator is diagnostic only; its failure must not hide install/launch results.
+            adb shell uiautomator dump /sdcard/peoplehub-ui.xml >/dev/null 2>&1
+            if [[ $? -eq 0 ]]; then
+              adb pull /sdcard/peoplehub-ui.xml api23-ui.xml >/dev/null 2>&1
+              grep -E 'Log in|Email address|Create a new account' api23-ui.xml || echo 'Login UI text was not matched; inspect api23-ui.xml.'
+            else
+              echo 'UI hierarchy dump unavailable on this Android 6 emulator; app launch and crash checks passed.'
+            fi
+            grep -E 'versionName|versionCode' api23-package.txt || true
+
+      - name: Upload API 23 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-6-api23-diagnostics
+          path: |
+            firebase-auth-dependency.txt
+            api23-logcat.txt
+            api23-package.txt
+            api23-activities.txt
+            api23-ui.xml
+          if-no-files-found: ignore
