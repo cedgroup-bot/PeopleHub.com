@@ -469,7 +469,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(7), dp(10), dp(7), dp(9))
-            background = rounded(if (ownStory) Color.rgb(245, 247, 250) else Color.rgb(238, 243, 250), 12)
+            background = rounded(if (ownStory) Color.rgb(247, 249, 252) else Color.rgb(238, 243, 250), 12, if (ownStory) divider else Color.rgb(218, 230, 244))
             isClickable = true
             isFocusable = true
             setOnClickListener { if (ownStory) open("Create story") else { activeStory = story; open("Story detail") } }
@@ -560,7 +560,11 @@ class MainActivity : Activity() {
             12, muted
         ).apply { setPadding(0, dp(2), 0, dp(10)) })
         card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
-        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
+        val actions = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rounded(Color.rgb(246, 248, 251), 10)
+        }
         val postId = post.optString("id")
         val liked = post.optString("my_reaction") == "like"
         val likeCount = post.optJSONObject("reaction_counts")?.optInt("like", 0) ?: 0
@@ -1031,7 +1035,13 @@ class MainActivity : Activity() {
         val group = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(8)); setBackgroundColor(Color.WHITE) }
         group.addView(label(title, 18, ink, true).apply { setPadding(0, dp(4), 0, dp(10)) })
         items.forEach { item ->
-            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(15), 0, dp(15)) }
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(13), dp(10), dp(13))
+                background = rounded(Color.WHITE, 9)
+                isClickable = true
+                isFocusable = true
+            }
             val displayItem = if (item == "Notifications" && unreadNotificationsCount > 0) "$item · $unreadNotificationsCount unread" else item
             val itemLabel = label(displayItem, 16, ink)
             if (item == "Notifications") notificationsMenuLabel = itemLabel
