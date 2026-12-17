@@ -715,9 +715,11 @@ class MainActivity : Activity() {
             try {
                 val result = FriendRepository.search(query)
                 runOnUiThread {
+                    selected = "Search results"
+                    buildNav()
                     page.removeAllViews()
-                    heading("Search results", "Members matching your search.")
-                    section(actionButton("Back to Friends") { open("Friends") }, Color.WHITE, 8)
+                    heading("Search results for: " + query, "Members matching your search.")
+                    section(actionButton("Back to Search") { open("Search") }, Color.WHITE, 8)
                     if (result.isEmpty()) section(label("No matching members found.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
                     result.forEach { person ->
                         val status = person.optString("friendship_status")
@@ -1477,7 +1479,7 @@ class MainActivity : Activity() {
                 section(actionButton("Search") {
                     val q = field.text.toString().trim()
                     if (q.isEmpty()) Toast.makeText(this, "Enter a search term.", Toast.LENGTH_SHORT).show()
-                    else open("Search results: " + q)
+                    else runFriendSearch(q)
                 }, Color.WHITE, 1)
                 infoRow("Friends", "Find and connect with people") { open("Friends") }
                 infoRow("Channels", "Discover videos and channels") { open("Channel") }
