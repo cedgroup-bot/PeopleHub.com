@@ -135,3 +135,27 @@ export function validateProfileMediaPath(
   if (!input.startsWith(prefix)) return false;
   return /^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(input.slice(prefix.length));
 }
+
+/** Verify uploaded profile media size and its actual image signature, not only its declared MIME type. */
+export function validateProfileMediaContent(
+  bytes: Uint8Array,
+  mimeType: unknown,
+): { ok: true } | { ok: false; error: string } {
+  if (bytes.length === 0 || bytes.length > 8 * 1024 * 1024) {
+    return { ok: false, error: "Profile photos must be no larger than 8 MB." };
+  }
+  const startsWith = (signature: number[]) =>
+    signature.every((value, index) => bytes[index] === value);
+  const valid = mimeType === "image/jpeg"
+    ? bytes.length >= 3 && startsWith([0xff, 0xd8, 0xff])
+    : mimeType === "image/png"
+    ? bytes.length >= 8 && startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    : mimeType === "image/webp"
+    ? bytes.length >= 12 &&
+      startsWith([0x52, 0x49, 0x46, 0x46]) &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    : false;
+  return valid
+    ? { ok: true }
+    : { ok: false, error: "The uploaded file is not a valid JPEG, PNG, or WebP image." };
+}
