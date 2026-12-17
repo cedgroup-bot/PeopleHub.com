@@ -158,7 +158,7 @@ export function validateProfileMediaPath(
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(firebaseUid) || typeof input !== "string" || input.length > 220) return false;
   const prefix = firebaseUid + "/profile/" + mediaKind + "/";
   if (!input.startsWith(prefix)) return false;
-  return /^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(input.slice(prefix.length));
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp)$/i.test(input.slice(prefix.length));
 }
 
 /** Verify uploaded profile media size and its actual image signature, not only its declared MIME type. */
