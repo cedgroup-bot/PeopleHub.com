@@ -111,6 +111,8 @@ Deno.test("profile media paths are restricted to the signed-in user and selected
   assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + "550e8400e29b41d4a716446655440000" + ".jpg", uid, "avatar"), false);
   assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + "550e8400-e29b-01d4-a716-446655440000" + ".jpg", uid, "avatar"), false);
   assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + "550e8400-e29b-41d4-c716-446655440000" + ".jpg", uid, "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".jpg", "firebase-user/123", "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".jpg", "x".repeat(129), "avatar"), false);
 });
 
 
