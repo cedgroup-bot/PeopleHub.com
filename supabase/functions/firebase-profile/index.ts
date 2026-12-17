@@ -480,6 +480,13 @@ Deno.serve(async (req: Request) => {
       const fileSize = Number(fileInfo.size ?? metadata.size ?? 0);
       const fileMime = String(fileInfo.contentType ?? metadata.mimetype ?? metadata.contentType ?? "");
       if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > 8 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(fileMime)) return json(400, { error: "An uploaded photo has an unsupported format or size." });
+      const { data: object, error: downloadError } = await admin.storage.from("peoplehub-post-media").download(path);
+      if (downloadError || !object) return json(400, { error: "Could not verify an uploaded photo." });
+      const contentValidation = validatePostMediaContent(new Uint8Array(await object.arrayBuffer()), fileMime);
+      if (!contentValidation.ok) {
+        await admin.storage.from("peoplehub-post-media").remove([path]);
+        return json(400, { error: contentValidation.error });
+      }
     }
     if (destinationType !== "profile") {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) {
