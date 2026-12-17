@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileMediaPath, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileMediaPath, validateProfileMediaContent, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
   assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
@@ -108,4 +108,19 @@ Deno.test("profile media paths are restricted to the signed-in user and selected
   assertEquals(validateProfileMediaPath(uid + "/profile/avatar/../" + id + ".jpg", uid, "avatar"), false);
   assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".gif", uid, "avatar"), false);
   assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".jpg", uid, "admin"), false);
+});
+
+
+Deno.test("profile media accepts only matching image signatures and enforces the 8 MB cap", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0x00]);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  assertEquals(validateProfileMediaContent(jpeg, "image/jpeg"), { ok: true });
+  assertEquals(validateProfileMediaContent(png, "image/png"), { ok: true });
+  assertEquals(validateProfileMediaContent(webp, "image/webp"), { ok: true });
+  assertEquals(validateProfileMediaContent(jpeg, "image/png").ok, false);
+  assertEquals(validateProfileMediaContent(new Uint8Array([1, 2, 3]), "image/jpeg").ok, false);
+  assertEquals(validateProfileMediaContent(jpeg, "image/gif").ok, false);
+  assertEquals(validateProfileMediaContent(new Uint8Array(0), "image/jpeg").ok, false);
+  assertEquals(validateProfileMediaContent(new Uint8Array(8 * 1024 * 1024 + 1), "image/jpeg").ok, false);
 });
