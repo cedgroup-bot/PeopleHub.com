@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validatePostMediaContent, validateProfileMediaPath, validateProfileMediaContent, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
@@ -140,6 +140,22 @@ Deno.serve(async (req: Request) => {
     return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token, mime_type: mimeType, max_size_bytes: 8 * 1024 * 1024 });
   }
 
+
+  if (action === "profile_media_upload_prepare") {
+    const mediaKind = input.media_kind;
+    if (mediaKind !== "avatar" && mediaKind !== "cover") return json(400, { error: "Choose a profile photo or cover photo." });
+    const validation = validatePostMediaUpload(input);
+    if (!validation.ok) return json(400, { error: validation.error });
+    const storagePath = uid + "/profile/" + mediaKind + "/" + crypto.randomUUID() + "." + validation.extension;
+    const { data, error } = await admin.storage.from("peoplehub-profile-media")
+      .createSignedUploadUrl(storagePath, { upsert: false });
+    if (error || !data) {
+      console.error("Profile media upload preparation failed", error?.message);
+      return json(500, { error: "Could not prepare a secure profile photo upload." });
+    }
+    return json(200, { storage_path: storagePath, signed_upload_url: data.signedUrl, upload_token: data.token });
+  }
+
   if (action === "media_upload_discard") {
     const checked = validatePostMediaPaths(input.media_paths, uid);
     if (!checked.ok) return json(400, { error: checked.error });
@@ -147,6 +163,17 @@ Deno.serve(async (req: Request) => {
     const { error } = await admin.storage.from("peoplehub-post-media").remove(checked.paths);
     if (error) return json(500, { error: "Could not clean up unused uploaded photos." });
     return json(200, { discarded: checked.paths.length });
+  }
+
+
+  if (action === "profile_media_discard") {
+    const mediaKind = input.media_kind;
+    const storagePath = typeof input.storage_path === "string" ? input.storage_path : "";
+    const validPath = validateProfileMediaPath(storagePath, uid, mediaKind);
+    if (!validPath) return json(400, { error: "Invalid profile photo cleanup request." });
+    const { error } = await admin.storage.from("peoplehub-profile-media").remove([storagePath]);
+    if (error) return json(500, { error: "Could not clean up the unused profile photo." });
+    return json(200, { discarded: true });
   }
 
   if (action === "profile_get") {
@@ -225,6 +252,47 @@ Deno.serve(async (req: Request) => {
   }
 
   if (!currentProfile) return json(404, { error: "PeopleHub profile not found." });
+
+
+  if (action === "profile_media_update") {
+    const mediaKind = input.media_kind;
+    const storagePath = typeof input.storage_path === "string" ? input.storage_path : "";
+    if (mediaKind !== "avatar" && mediaKind !== "cover") return json(400, { error: "Choose a profile photo or cover photo." });
+    const validPath = validateProfileMediaPath(storagePath, uid, mediaKind);
+    if (!validPath) return json(400, { error: "This photo upload does not belong to your account." });
+    const { data: uploaded, error: downloadError } = await admin.storage.from("peoplehub-profile-media").download(storagePath);
+    if (downloadError || !uploaded) return json(400, { error: "The uploaded photo could not be verified. Please try again." });
+    if (uploaded.size > 8 * 1024 * 1024) {
+      await admin.storage.from("peoplehub-profile-media").remove([storagePath]);
+      return json(400, { error: "Profile photos must be no larger than 8 MB." });
+    }
+    const contentCheck = validateProfileMediaContent(new Uint8Array(await uploaded.arrayBuffer()), uploaded.type);
+    if (!contentCheck.ok) {
+      await admin.storage.from("peoplehub-profile-media").remove([storagePath]);
+      return json(400, { error: contentCheck.error });
+    }
+    const field = mediaKind === "avatar" ? "avatar_url" : "cover_url";
+    const publicUrl = admin.storage.from("peoplehub-profile-media").getPublicUrl(storagePath).data.publicUrl;
+    const oldUrl = typeof currentProfile[field] === "string" ? currentProfile[field] : "";
+    const { data: updated, error } = await admin.from("profiles").update({
+      [field]: publicUrl,
+      updated_at: new Date().toISOString(),
+    }).eq("id", currentProfile.id).eq("firebase_uid", uid).select(PROFILE_FIELDS).single();
+    if (error || !updated) {
+      console.error("Profile media update failed", error?.code ?? "unknown");
+      return json(500, { error: "Could not save your profile photo." });
+    }
+    const marker = "/storage/v1/object/public/peoplehub-profile-media/";
+    const projectUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    if (projectUrl && oldUrl.startsWith(projectUrl + marker)) {
+      const oldPath = oldUrl.slice((projectUrl + marker).length).split("?")[0];
+      if (oldPath.startsWith(uid + "/profile/" + mediaKind + "/")) {
+        const { error: removeError } = await admin.storage.from("peoplehub-profile-media").remove([oldPath]);
+        if (removeError) console.error("Old profile image cleanup failed", removeError.message);
+      }
+    }
+    return json(200, { profile: updated });
+  }
 
   if (action === "profile_update") {
     const validation = validateProfileUpdates(input);
@@ -412,6 +480,13 @@ Deno.serve(async (req: Request) => {
       const fileSize = Number(fileInfo.size ?? metadata.size ?? 0);
       const fileMime = String(fileInfo.contentType ?? metadata.mimetype ?? metadata.contentType ?? "");
       if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > 8 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(fileMime)) return json(400, { error: "An uploaded photo has an unsupported format or size." });
+      const { data: object, error: downloadError } = await admin.storage.from("peoplehub-post-media").download(path);
+      if (downloadError || !object) return json(400, { error: "Could not verify an uploaded photo." });
+      const contentValidation = validatePostMediaContent(new Uint8Array(await object.arrayBuffer()), fileMime);
+      if (!contentValidation.ok) {
+        await admin.storage.from("peoplehub-post-media").remove([path]);
+        return json(400, { error: contentValidation.error });
+      }
     }
     if (destinationType !== "profile") {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) {
@@ -734,7 +809,17 @@ Deno.serve(async (req: Request) => {
         .select("id,post_id,author_id,body,created_at")
         .eq("post_id", postId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
       if (error) { console.error("Comment read failed", error.code); return json(500, { error: "Could not load comments." }); }
-      return json(200, { comments: data ?? [] });
+      const commentRows = data ?? [];
+      const authorIds = [...new Set(commentRows.map((comment) => String(comment.author_id ?? "")).filter(Boolean))];
+      const { data: authors, error: authorError } = authorIds.length
+        ? await admin.from("profiles").select("id,display_name,username,avatar_url").in("id", authorIds)
+        : { data: [], error: null };
+      if (authorError) { console.error("Comment author lookup failed", authorError.code); return json(500, { error: "Could not load comment authors." }); }
+      const authorById = new Map((authors ?? []).map((author) => [author.id, author]));
+      return json(200, { comments: commentRows.map((comment) => ({
+        ...comment,
+        author: authorById.get(String(comment.author_id ?? "")) ?? null,
+      })) });
     }
 
     if (action === "comment_create") {

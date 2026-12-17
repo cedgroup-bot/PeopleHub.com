@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.ImageView
@@ -133,7 +134,7 @@ class MainActivity : Activity() {
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(canvas) }
         scroll.addView(page)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(5), dp(4), dp(5), dp(4)); setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat() }
+        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(7), dp(5), dp(7), dp(5)); setBackgroundColor(Color.WHITE); elevation = dp(10).toFloat() }
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(68)))
         setContentView(root)
         render()
@@ -185,7 +186,7 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         setPadding(dp(16), 0, dp(8), 0)
         setBackgroundColor(Color.WHITE)
-        elevation = dp(1).toFloat()
+        elevation = dp(3).toFloat()
         addView(label("PeopleHub", 25, teal, true).apply {
             letterSpacing = -0.035f
             includeFontPadding = false
@@ -327,17 +328,27 @@ class MainActivity : Activity() {
 
     private fun heading(title: String, note: String? = null) {
         val block = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(16))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(17), dp(16), dp(17))
             setBackgroundColor(Color.WHITE)
         }
-        block.addView(label(title, 23, ink, true).apply {
+        val accent = View(this).apply {
+            background = rounded(teal, 3)
+        }
+        block.addView(accent, LinearLayout.LayoutParams(dp(4), dp(if (note == null) 28 else 42)))
+        val copy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        copy.addView(label(title, 23, ink, true).apply {
             includeFontPadding = false
-            letterSpacing = -0.02f
+            letterSpacing = -0.025f
         })
-        if (note != null) block.addView(label(note, 14, muted).apply {
+        if (note != null) copy.addView(label(note, 13, muted).apply {
             setPadding(0, dp(5), 0, 0)
         })
+        block.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
         section(block, Color.WHITE, 0)
     }
 
@@ -459,7 +470,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(7), dp(10), dp(7), dp(9))
-            background = rounded(if (ownStory) Color.rgb(245, 247, 250) else Color.rgb(238, 243, 250), 12)
+            background = rounded(if (ownStory) Color.rgb(247, 249, 252) else Color.rgb(238, 243, 250), 12, if (ownStory) divider else Color.rgb(218, 230, 244))
             isClickable = true
             isFocusable = true
             setOnClickListener { if (ownStory) open("Create story") else { activeStory = story; open("Story detail") } }
@@ -492,7 +503,13 @@ class MainActivity : Activity() {
     }
 
     private fun postMediaImage(url: String): ImageView {
-        val image = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(pale); contentDescription = "Post photo"; tag = url }
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = rounded(pale, 10)
+            clipToOutline = true
+            contentDescription = "Post photo"
+            tag = url
+        }
         mediaImageExecutor.execute {
             val bitmap = try {
                 val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 12000; readTimeout = 20000 }
@@ -516,8 +533,9 @@ class MainActivity : Activity() {
         else author.addView(circle(44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val authorId = post.optString("author_id")
         val authorName = authorProfile?.optString("display_name")?.takeIf { it.isNotBlank() }
+            ?: authorProfile?.optString("username")?.takeIf { it.isNotBlank() }
             ?: if (authorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" }
-            else "PeopleHub member"
+            else "Member"
         val authorUsername = authorProfile?.optString("username")?.takeIf { it.isNotBlank() }?.let { "@$it" }
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
         names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · $authorName" else authorName, 15, ink, true))
@@ -550,7 +568,11 @@ class MainActivity : Activity() {
             12, muted
         ).apply { setPadding(0, dp(2), 0, dp(10)) })
         card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(-1, dp(1)))
-        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
+        val actions = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rounded(Color.rgb(246, 248, 251), 10)
+        }
         val postId = post.optString("id")
         val liked = post.optString("my_reaction") == "like"
         val likeCount = post.optJSONObject("reaction_counts")?.optInt("like", 0) ?: 0
@@ -738,13 +760,24 @@ class MainActivity : Activity() {
     }
 
     private fun friendRow(person: JSONObject, action: String, onAction: () -> Unit) {
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); setBackgroundColor(Color.WHITE) }
-        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(Color.WHITE)
+        }
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
         details.addView(label(person.optString("display_name", "PeopleHub member"), 15, ink, true))
-        person.optString("username").takeIf { it.isNotBlank() }?.let { details.addView(label("@" + it, 12, muted)) }
-        details.addView(smallButton(action).apply { setOnClickListener { onAction() } }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(5) })
-        row.addView(circle(54), LinearLayout.LayoutParams(dp(54), dp(54)))
+        person.optString("username").takeIf { it.isNotBlank() }?.let {
+            details.addView(label("@$it", 12, muted).apply { setPadding(0, dp(4), 0, 0) })
+        }
+        row.addView(circle(52), LinearLayout.LayoutParams(dp(52), dp(52)))
         row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(smallButton(action).apply {
+            setOnClickListener { onAction() }
+        }, LinearLayout.LayoutParams(-2, dp(40)))
         section(row, Color.WHITE, 1)
     }
 
@@ -772,7 +805,9 @@ class MainActivity : Activity() {
                 card.addView(label("▶  PLAY VIDEO", 14, teal, true).apply {
                     gravity = Gravity.CENTER
                     background = rounded(softBlue, 12)
-                    setPadding(dp(12), dp(22), dp(12), dp(22))
+                    setPadding(dp(12), dp(26), dp(12), dp(26))
+                    minHeight = dp(92)
+                    elevation = dp(1).toFloat()
                     setOnClickListener {
                         Thread {
                             try {
@@ -839,6 +874,24 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == 7203 || requestCode == 7204) {
+            val uri = data.data ?: return
+            val kind = if (requestCode == 7203) "avatar" else "cover"
+            Toast.makeText(this, "Uploading your photo…", Toast.LENGTH_LONG).show()
+            Thread {
+                try {
+                    val updated = ProfileMediaRepository.upload(this, uri, kind)
+                    runOnUiThread {
+                        signedProfile = updated
+                        render()
+                        Toast.makeText(this, "Profile photo updated.", Toast.LENGTH_LONG).show()
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread { Toast.makeText(this, error.message ?: "Photo upload failed.", Toast.LENGTH_LONG).show() }
+                }
+            }.start()
+            return
+        }
         if (requestCode == 7202) {
             val picked = mutableListOf<Uri>()
             data.clipData?.let { clip -> for (index in 0 until clip.itemCount) picked.add(clip.getItemAt(index).uri) }
@@ -899,15 +952,53 @@ class MainActivity : Activity() {
             }.show()
     }
 
+    private fun pickProfileImage(requestCode: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, requestCode)
+    }
+
     private fun profile() {
         heading("Profile", "Your profile, information and posts")
         val coverUrl = signedProfile.optString("cover_url")
-        if (coverUrl.startsWith("https://")) page.addView(postMediaImage(coverUrl), LinearLayout.LayoutParams(-1, dp(155)))
-        else page.addView(View(this).apply { background = rounded(pale, 0) }, LinearLayout.LayoutParams(-1, dp(155)))
+        val cover = if (coverUrl.startsWith("https://")) postMediaImage(coverUrl) else View(this).apply {
+            background = rounded(Color.rgb(225, 235, 245), 12)
+        }
+        cover.clipToOutline = true
+        val coverFrame = FrameLayout(this).apply {
+            addView(cover, FrameLayout.LayoutParams(-1, -1))
+            addView(smallButton("Edit cover").apply {
+                setTextColor(Color.WHITE)
+                background = rounded(Color.argb(205, 28, 30, 33), 8)
+                setOnClickListener { pickProfileImage(7204) }
+            }, FrameLayout.LayoutParams(-2, dp(40), Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, dp(12), dp(12))
+            })
+        }
+        page.addView(coverFrame, LinearLayout.LayoutParams(-1, dp(178)).apply {
+            leftMargin = dp(12)
+            rightMargin = dp(12)
+            topMargin = dp(8)
+            bottomMargin = dp(4)
+        })
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)); setBackgroundColor(Color.WHITE) }
         val avatarUrl = signedProfile.optString("avatar_url")
-        if (avatarUrl.startsWith("https://")) details.addView(postMediaImage(avatarUrl), LinearLayout.LayoutParams(dp(90), dp(90)))
-        else details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
+        val avatarFrame = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.WHITE, 48, Color.rgb(225, 232, 240))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val profileAvatar = if (avatarUrl.startsWith("https://")) postMediaImage(avatarUrl) else circle(82)
+        avatarFrame.addView(profileAvatar, LinearLayout.LayoutParams(dp(82), dp(82)))
+        details.addView(avatarFrame, LinearLayout.LayoutParams(dp(90), dp(90)))
+        details.addView(smallButton("Change profile photo").apply {
+            setTextColor(teal)
+            background = rounded(softBlue, 8)
+            setOnClickListener { pickProfileImage(7203) }
+        }, LinearLayout.LayoutParams(-2, dp(40)).apply { topMargin = dp(8) })
         val displayName = signedProfile.optString("display_name").ifBlank { "PeopleHub member" }
         val username = signedProfile.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Set your username"
         val bio = signedProfile.optString("bio").ifBlank { "Add a short bio" }
@@ -1010,7 +1101,13 @@ class MainActivity : Activity() {
         val group = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(8)); setBackgroundColor(Color.WHITE) }
         group.addView(label(title, 18, ink, true).apply { setPadding(0, dp(4), 0, dp(10)) })
         items.forEach { item ->
-            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(15), 0, dp(15)) }
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(13), dp(10), dp(13))
+                background = rounded(Color.WHITE, 9)
+                isClickable = true
+                isFocusable = true
+            }
             val displayItem = if (item == "Notifications" && unreadNotificationsCount > 0) "$item · $unreadNotificationsCount unread" else item
             val itemLabel = label(displayItem, 16, ink)
             if (item == "Notifications") notificationsMenuLabel = itemLabel
@@ -1595,7 +1692,15 @@ class MainActivity : Activity() {
                         activeComments.isEmpty() -> section(label("No comments yet. Start the conversation.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
                         else -> activeComments.forEach { comment ->
                             val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
-                            row.addView(label("PeopleHub member", 13, ink, true))
+                            val commentAuthor = comment.optJSONObject("author")
+                            val commentAuthorId = comment.optString("author_id")
+                            val commentName = commentAuthor?.optString("display_name")?.takeIf { it.isNotBlank() }
+                                ?: commentAuthor?.optString("username")?.takeIf { it.isNotBlank() }
+                                ?: if (commentAuthorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" } else "Member"
+                            row.addView(label(commentName, 13, ink, true))
+                            commentAuthor?.optString("username")?.takeIf { it.isNotBlank() }?.let {
+                                row.addView(label("@$it", 11, muted).apply { setPadding(0, dp(2), 0, 0) })
+                            }
                             row.addView(label(comment.optString("body"), 14, ink).apply { setPadding(0, dp(5), 0, 0) })
                             row.addView(label(comment.optString("created_at").replace("T", " ").take(16), 11, muted).apply { setPadding(0, dp(4), 0, 0) })
                             section(row, Color.WHITE, 1)
@@ -1749,6 +1854,8 @@ class MainActivity : Activity() {
 
     private fun buildNav() {
         nav.removeAllViews()
+        // Preserve the established five destinations and their order.
+        // This is a visual refinement only; routing and screen IDs stay unchanged.
         listOf("Feed", "Friends", "Channel", "Profile", "Menu").forEach { tab ->
             val active = selected == tab
             val item = LinearLayout(this).apply {
@@ -1756,33 +1863,42 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
-                background = selectableItemBackgroundBorderless()
+                isSelected = active
                 contentDescription = tab
+                background = rounded(if (active) softBlue else Color.WHITE, 12)
                 setOnClickListener { open(tab) }
-                setPadding(0, dp(3), 0, dp(2))
+                setPadding(dp(2), dp(5), dp(2), dp(4))
             }
-            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+            item.addView(vectorIcon(tab, if (active) teal else muted), LinearLayout.LayoutParams(dp(25), dp(25)).apply {
                 gravity = Gravity.CENTER
             })
-            item.addView(label(tab, 12, if (active) teal else muted, active).apply {
+            item.addView(label(tab, 11, if (active) teal else muted, active).apply {
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 letterSpacing = 0f
-            }, LinearLayout.LayoutParams(-1, dp(18)))
-            if (active) item.addView(View(this).apply {
-                setBackgroundColor(teal)
-            }, LinearLayout.LayoutParams(dp(30), dp(3)).apply { topMargin = dp(2) })
+                maxLines = 1
+            }, LinearLayout.LayoutParams(-1, dp(17)))
             nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                setMargins(dp(2), 0, dp(2), 0)
+                setMargins(dp(3), dp(2), dp(3), dp(2))
             })
         }
     }
 
     private fun section(view: View, color: Int, gap: Int = 0) {
         if (gap > 0) page.addView(View(this).apply { setBackgroundColor(canvas) }, LinearLayout.LayoutParams(-1, dp(gap)))
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(color) }
+        // Shared card treatment improves every screen without changing its content or behavior.
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(color, 14)
+            clipToOutline = true
+            elevation = dp(1).toFloat()
+        }
         wrap.addView(view)
-        page.addView(wrap)
+        page.addView(wrap, LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(12)
+            rightMargin = dp(12)
+            bottomMargin = dp(2)
+        })
     }
 
     private fun label(text: String, size: Int, color: Int, bold: Boolean = false) = TextView(this).apply {
@@ -1801,8 +1917,17 @@ class MainActivity : Activity() {
         if (stroke != null) setStroke(dp(1), stroke)
     }
     private fun smallButton(text: String) = Button(this).apply {
-        this.text = text; isAllCaps = false; textSize = 13f; setTextColor(teal); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); includeFontPadding = false
-        background = rounded(softBlue, 8); setPadding(dp(8), 0, dp(8), 0)
+        this.text = text
+        isAllCaps = false
+        textSize = 14f
+        minHeight = dp(44)
+        minWidth = dp(48)
+        setTextColor(teal)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        includeFontPadding = false
+        background = rounded(softBlue, 10)
+        setPadding(dp(14), 0, dp(14), 0)
+        stateListAnimator = null
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

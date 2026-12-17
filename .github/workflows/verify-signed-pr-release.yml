@@ -96,3 +96,16 @@ jobs:
           test "$BASE_CERT" = "$PR_CERT" || { echo "::error::Signer mismatch; do not merge or publish."; exit 1; }
           echo "Verified signer continuity against production release $TAG."
           echo "SHA-256: $PR_CERT"
+
+      - name: Generate APK checksum
+        run: sha256sum app/build/outputs/apk/release/app-release.apk > app/build/outputs/apk/release/app-release.apk.sha256
+
+      - name: Upload verified signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PeopleHub-signed-APK-${{ github.run_number }}
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 7

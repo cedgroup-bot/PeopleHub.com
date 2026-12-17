@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileMediaPath, validateProfileMediaContent, validatePostMediaContent, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
   assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
@@ -96,4 +96,50 @@ Deno.test("post image upload validates supported formats and size limits", () =>
   assertEquals(validatePostMediaUpload({ mime_type: "image/gif", size_bytes: 1024 }).ok, false);
   assertEquals(validatePostMediaUpload({ mime_type: "image/jpeg", size_bytes: 0 }).ok, false);
   assertEquals(validatePostMediaUpload({ mime_type: "image/jpeg", size_bytes: 8 * 1024 * 1024 + 1 }).ok, false);
+});
+
+Deno.test("profile media paths are restricted to the signed-in user and selected media kind", () => {
+  const uid = "firebase-user_123";
+  const id = "550e8400-e29b-41d4-a716-446655440000";
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".jpg", uid, "avatar"), true);
+  assertEquals(validateProfileMediaPath(uid + "/profile/cover/" + id + ".webp", uid, "cover"), true);
+  assertEquals(validateProfileMediaPath("someone-else/profile/avatar/" + id + ".jpg", uid, "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/cover/" + id + ".jpg", uid, "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/../" + id + ".jpg", uid, "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".gif", uid, "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".jpg", uid, "admin"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + "550e8400e29b41d4a716446655440000" + ".jpg", uid, "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + "550e8400-e29b-01d4-a716-446655440000" + ".jpg", uid, "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + "550e8400-e29b-41d4-c716-446655440000" + ".jpg", uid, "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".jpg", "firebase-user/123", "avatar"), false);
+  assertEquals(validateProfileMediaPath(uid + "/profile/avatar/" + id + ".jpg", "x".repeat(129), "avatar"), false);
+});
+
+
+Deno.test("profile media accepts only matching image signatures and enforces the 8 MB cap", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0x00]);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  assertEquals(validateProfileMediaContent(jpeg, "image/jpeg"), { ok: true });
+  assertEquals(validateProfileMediaContent(png, "image/png"), { ok: true });
+  assertEquals(validateProfileMediaContent(webp, "image/webp"), { ok: true });
+  assertEquals(validateProfileMediaContent(jpeg, "image/png").ok, false);
+  assertEquals(validateProfileMediaContent(new Uint8Array([1, 2, 3]), "image/jpeg").ok, false);
+  assertEquals(validateProfileMediaContent(jpeg, "image/gif").ok, false);
+  assertEquals(validateProfileMediaContent(new Uint8Array(0), "image/jpeg").ok, false);
+  assertEquals(validateProfileMediaContent(new Uint8Array(8 * 1024 * 1024 + 1), "image/jpeg").ok, false);
+});
+
+Deno.test("post media verifies actual JPEG, PNG and WebP signatures", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0x00]);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  assertEquals(validatePostMediaContent(jpeg, "image/jpeg"), { ok: true });
+  assertEquals(validatePostMediaContent(png, "image/png"), { ok: true });
+  assertEquals(validatePostMediaContent(webp, "image/webp"), { ok: true });
+  assertEquals(validatePostMediaContent(jpeg, "image/png").ok, false);
+  assertEquals(validatePostMediaContent(new Uint8Array([1, 2, 3]), "image/jpeg").ok, false);
+  assertEquals(validatePostMediaContent(jpeg, "image/gif").ok, false);
+  assertEquals(validatePostMediaContent(new Uint8Array(0), "image/jpeg").ok, false);
+  assertEquals(validatePostMediaContent(new Uint8Array(8 * 1024 * 1024 + 1), "image/jpeg").ok, false);
 });
