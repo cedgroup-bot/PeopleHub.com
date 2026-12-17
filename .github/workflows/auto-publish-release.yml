@@ -20,8 +20,7 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):')
+      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout successfully built commit
@@ -33,6 +32,8 @@ jobs:
           # PEOPLEHUB_RELEASES_TOKEN may be scoped only to the release repository.
       - name: Validate explicit version and tag
         id: version
+        env:
+          GH_TOKEN: ${{ secrets.PEOPLEHUB_RELEASES_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -44,21 +45,39 @@ jobs:
             exit 1
           }
           TAG="v$NAME"
-          if git show-ref --verify --quiet "refs/tags/$TAG"; then
-            EXISTING_TAG_SHA="$(git rev-list -n 1 "$TAG")"
-            if [ "$EXISTING_TAG_SHA" != "${{ github.event.workflow_run.head_sha }}" ]; then
-              echo "release_needed=false" >> "$GITHUB_OUTPUT"
-              echo "Existing immutable tag $TAG belongs to $EXISTING_TAG_SHA; this build is not a new app version. Skipping release without modifying the tag."
-              exit 0
-            fi
-            echo "release_needed=true" >> "$GITHUB_OUTPUT"
-            echo "Existing tag $TAG already points to the exact successfully built commit."
-          else
-            echo "release_needed=true" >> "$GITHUB_OUTPUT"
-          fi
           echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          # Serialize release attempts: queued or running signed-release jobs already own this version lane.
+          ACTIVE_RELEASES="$(gh run list --workflow android-release.yml --limit 20 --json databaseId,status,event --jq '[.[] | select(.event == "workflow_dispatch" and (.status == "queued" or .status == "in_progress"))] | length')"
+          if (( ACTIVE_RELEASES > 0 )); then
+            echo "release_needed=false" >> "$GITHUB_OUTPUT"
+            echo "A signed-release workflow is already queued or running; skipping duplicate dispatch."
+            exit 0
+          fi
+
+          # Do not dispatch a duplicate release if this version is already published.
+          if gh release view "$TAG" --repo cedgroup-bot/PeopleHub-Releases >/dev/null 2>&1; then
+            echo "release_needed=false" >> "$GITHUB_OUTPUT"
+            echo "Production release $TAG already exists; skipping duplicate publish."
+            exit 0
+          fi
+
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            TAG_CODE="$(git show "$TAG:app/build.gradle.kts" | sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' | head -n1)"
+            TAG_NAME="$(git show "$TAG:app/build.gradle.kts" | sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+            if [[ "$TAG_CODE" != "$CODE" || "$TAG_NAME" != "$NAME" ]]; then
+              echo "::error::Existing tag $TAG has version metadata $TAG_NAME/$TAG_CODE, but current main has $NAME/$CODE. Refusing to move immutable tag."
+              exit 1
+            fi
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+            echo "release_needed=true" >> "$GITHUB_OUTPUT"
+            echo "Existing immutable tag $TAG has matching version metadata; it will be used for the signed release."
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+            echo "release_needed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Create immutable tag on successfully built commit
         if: ${{ steps.version.outputs.release_needed == 'true' && steps.version.outputs.tag_exists != 'true' }}
@@ -73,13 +92,17 @@ jobs:
           git push origin "refs/tags/$TAG"
 
       - name: Dispatch signed release workflow
-        if: ${{ success() && steps.version.outputs.release_needed == 'true' }}
+        if: ${{ steps.version.outputs.release_needed == 'true' }}
         env:
+          # Use this workflow's explicitly permissioned GITHUB_TOKEN for
+          # Actions dispatch. The cross-repository PAT is only for release
+          # repository/tag operations and may not have source Actions access.
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::Missing PEOPLEHUB_RELEASES_TOKEN for signed-release dispatch."; exit 1; }
           gh workflow run android-release.yml --repo cedgroup-bot/PeopleHub.com --ref main \
-            -f tag="$TAG" \
-            -f mandatory=false \
-            -f verification_only=false
+            -f tag="$TAG" -f mandatory=false -f verification_only=false
+          echo "Dispatched Android Signed Release for $TAG."
+
