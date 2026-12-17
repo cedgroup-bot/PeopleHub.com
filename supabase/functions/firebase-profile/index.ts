@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileMediaPath, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileMediaPath, validateProfileMediaContent, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
@@ -262,6 +262,15 @@ Deno.serve(async (req: Request) => {
     if (!validPath) return json(400, { error: "This photo upload does not belong to your account." });
     const { data: uploaded, error: downloadError } = await admin.storage.from("peoplehub-profile-media").download(storagePath);
     if (downloadError || !uploaded) return json(400, { error: "The uploaded photo could not be verified. Please try again." });
+    if (uploaded.size > 8 * 1024 * 1024) {
+      await admin.storage.from("peoplehub-profile-media").remove([storagePath]);
+      return json(400, { error: "Profile photos must be no larger than 8 MB." });
+    }
+    const contentCheck = validateProfileMediaContent(new Uint8Array(await uploaded.arrayBuffer()), uploaded.type);
+    if (!contentCheck.ok) {
+      await admin.storage.from("peoplehub-profile-media").remove([storagePath]);
+      return json(400, { error: contentCheck.error });
+    }
     const field = mediaKind === "avatar" ? "avatar_url" : "cover_url";
     const publicUrl = admin.storage.from("peoplehub-profile-media").getPublicUrl(storagePath).data.publicUrl;
     const oldUrl = typeof currentProfile[field] === "string" ? currentProfile[field] : "";
