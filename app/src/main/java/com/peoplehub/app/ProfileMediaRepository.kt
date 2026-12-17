@@ -20,7 +20,22 @@ object ProfileMediaRepository {
         require(mime in allowed) { "Choose a JPEG, PNG, or WebP photo." }
         var size = -1L
         resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) size = cursor.getLong(0)
+            if (cursor.moveToFirst() && !cursor.isNull(0)) size = cursor.getLong(0)
+        }
+        // Some document providers (notably cloud-backed pickers) do not report SIZE.
+        // Measure those streams before requesting an upload grant instead of rejecting valid photos.
+        if (size < 0L) {
+            size = resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(48 * 1024)
+                var total = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    require(total <= MAX_BYTES) { "Choose a photo no larger than 8 MB." }
+                }
+                total
+            } ?: throw IllegalArgumentException("Could not open the selected photo.")
         }
         require(size in 1..MAX_BYTES) { "Choose a photo no larger than 8 MB." }
 
