@@ -77,6 +77,22 @@ Deno.test({
       const unverifiedAuth = await call("test-account-unverified", "story_archive", { story_id: archivedStoryId });
       assertEquals(unverifiedAuth.status, 403, "Unverified Firebase identity must be rejected");
 
+      // Attack while the target is still active; this proves the ownership filter,
+      // rather than the already-archived predicate, is what rejects Account B.
+      const attackerArchive = await call("test-account-b", "story_archive", {
+        story_id: archivedStoryId,
+        author_id: profileAId,
+        owner_id: profileAId,
+      });
+      assertEquals(attackerArchive.status, 404, "Account B must not archive Account A's active Story");
+
+      const { data: afterAttack, error: attackReadError } = await admin.from("stories")
+        .select("author_id,archived_at,deleted_at").eq("id", archivedStoryId).single();
+      if (attackReadError || !afterAttack) throw attackReadError ?? new Error("Could not verify state after unauthorized archive.");
+      assertEquals(afterAttack.author_id, profileAId);
+      assertEquals(afterAttack.archived_at, null, "Unauthorized request must leave the active Story unchanged");
+      assertEquals(afterAttack.deleted_at, null, "Unauthorized request must not delete the Story");
+
       const ownerArchive = await call("test-account-a", "story_archive", { story_id: archivedStoryId });
       assertEquals(ownerArchive.status, 200, "Account A must archive its own active Story");
       const ownerResult = await ownerArchive.json();
@@ -84,18 +100,11 @@ Deno.test({
       assertExists(ownerResult.story.archived_at);
       const originalArchivedAt = ownerResult.story.archived_at;
 
-      const attackerArchive = await call("test-account-b", "story_archive", {
-        story_id: archivedStoryId,
-        author_id: profileAId,
-        owner_id: profileAId,
-      });
-      assertEquals(attackerArchive.status, 404, "Account B must not archive Account A's Story");
-
       const { data: persisted, error: persistedError } = await admin.from("stories")
         .select("author_id,archived_at,deleted_at").eq("id", archivedStoryId).single();
       if (persistedError || !persisted) throw persistedError ?? new Error("Could not verify archived Story state.");
       assertEquals(persisted.author_id, profileAId);
-      assertEquals(persisted.archived_at, originalArchivedAt, "Unauthorized request must not alter archive timestamp");
+      assertEquals(persisted.archived_at, originalArchivedAt);
       assertEquals(persisted.deleted_at, null, "Archive must not delete the Story");
 
       const repeatArchive = await call("test-account-a", "story_archive", { story_id: archivedStoryId });
