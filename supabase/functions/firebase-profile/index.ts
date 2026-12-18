@@ -72,7 +72,16 @@ async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: st
   return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
 }
 
-Deno.serve(async (req: Request) => {
+type FirebaseClaims = { sub?: unknown; email_verified?: unknown };
+type HandlerDependencies = {
+  /** Test seam only: production defaults to cryptographic Firebase JWT verification. */
+  verifyFirebaseToken?: (token: string) => Promise<FirebaseClaims>;
+  /** Test seam only: production defaults to the configured Supabase service-role client. */
+  createAdminClient?: (url: string, serviceRoleKey: string) => SupabaseClient<any, "public", any>;
+};
+
+export function createFirebaseProfileHandler(deps: HandlerDependencies = {}) {
+  return async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "Method not allowed" });
 
@@ -80,14 +89,18 @@ Deno.serve(async (req: Request) => {
   const match = authorization.match(/^Bearer\s+(.+)$/i);
   if (!match) return json(401, { error: "Firebase sign-in is required." });
 
-  let claims;
+  let claims: FirebaseClaims;
   try {
-    const verified = await jwtVerify(match[1], FIREBASE_JWKS, {
-      algorithms: ["RS256"],
-      issuer: ISSUER,
-      audience: PROJECT_ID,
-    });
-    claims = verified.payload;
+    if (deps.verifyFirebaseToken) {
+      claims = await deps.verifyFirebaseToken(match[1]);
+    } else {
+      const verified = await jwtVerify(match[1], FIREBASE_JWKS, {
+        algorithms: ["RS256"],
+        issuer: ISSUER,
+        audience: PROJECT_ID,
+      });
+      claims = verified.payload;
+    }
   } catch {
     return json(401, { error: "The Firebase session is invalid or expired." });
   }
@@ -103,9 +116,11 @@ Deno.serve(async (req: Request) => {
     return json(503, { error: "PeopleHub data service is not configured." });
   }
 
-  const admin = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const admin = deps.createAdminClient
+    ? deps.createAdminClient(supabaseUrl, serviceRoleKey)
+    : createClient(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
 
   let input: Record<string, unknown>;
   try {
@@ -1097,4 +1112,8 @@ Deno.serve(async (req: Request) => {
   }
 
   return json(400, { error: "Unsupported action." });
-});
+  };
+}
+
+// Importing this module from Deno tests must not start a second HTTP server.
+if (import.meta.main) Deno.serve(createFirebaseProfileHandler());
