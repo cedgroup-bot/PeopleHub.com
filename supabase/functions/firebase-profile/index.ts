@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory, validateStoryId } from "./validation.ts";
 
 const PROJECT_ID = "peoplehub-bdc03";
 const ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
@@ -848,8 +848,8 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "story_archive") {
-    const storyId = typeof input.story_id === "string" ? input.story_id : "";
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storyId)) return json(400, { error: "A valid story_id is required." });
+    const storyId = validateStoryId(input.story_id);
+    if (!storyId) return json(400, { error: "A valid story_id is required." });
     const archivedAt = new Date().toISOString();
     const { data, error } = await admin.from("stories").update({ archived_at: archivedAt })
       .eq("id", storyId).eq("author_id", currentProfile.id)
@@ -861,8 +861,8 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "story_delete") {
-    const storyId = typeof input.story_id === "string" ? input.story_id : "";
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storyId)) return json(400, { error: "A valid story_id is required." });
+    const storyId = validateStoryId(input.story_id);
+    if (!storyId) return json(400, { error: "A valid story_id is required." });
     const { data, error } = await admin.from("stories").update({ deleted_at: new Date().toISOString() })
       .eq("id", storyId).eq("author_id", currentProfile.id).is("deleted_at", null).select("id").maybeSingle();
     if (error) return json(500, { error: "Could not delete this Story." });
