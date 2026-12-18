@@ -72,7 +72,7 @@ async function resolveProfile(admin: SupabaseClient<any, "public", any>, uid: st
   return await admin.from("profiles").select(PROFILE_FIELDS).eq("firebase_uid", uid).maybeSingle();
 }
 
-type FirebaseClaims = { sub?: unknown; email_verified?: unknown };
+type FirebaseClaims = { sub?: unknown; email_verified?: unknown; email?: unknown; name?: unknown };
 type HandlerDependencies = {
   /** Test seam only: production defaults to cryptographic Firebase JWT verification. */
   verifyFirebaseToken?: (token: string) => Promise<FirebaseClaims>;
