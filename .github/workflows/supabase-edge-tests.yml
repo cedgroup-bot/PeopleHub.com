@@ -5,6 +5,8 @@ on:
     paths:
       - "supabase/functions/firebase-profile/**"
       - "supabase/functions/video-gateway/**"
+      - "supabase/migrations/**"
+      - "supabase/config.toml"
       - ".github/workflows/supabase-edge-tests.yml"
   push:
     branches:
