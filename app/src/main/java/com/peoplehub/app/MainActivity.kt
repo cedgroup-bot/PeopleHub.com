@@ -311,6 +311,32 @@ class MainActivity : Activity() {
                 else {
                     section(label(story.optString("body"), 18, ink).apply { setPadding(dp(18), dp(22), dp(18), dp(22)) }, Color.WHITE, 8)
                     section(label("Expires: " + story.optString("expires_at").replace("T", " ").take(16), 12, muted).apply { setPadding(dp(16), dp(10), dp(16), dp(10)) }, Color.WHITE, 8)
+                    if (story.optString("author_id") == signedProfile.optString("id")) {
+                        section(actionButton("Archive Story") {
+                            AlertDialog.Builder(this)
+                                .setTitle("Archive this Story?")
+                                .setMessage("It will disappear from active Stories. Only you can archive your Story.")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Archive") { _, _ ->
+                                    Thread {
+                                        try {
+                                            StoryRepository.archive(story.optString("id"))
+                                            runOnUiThread {
+                                                storiesCache = storiesCache.filterNot { it.optString("id") == story.optString("id") }
+                                                activeStory = null
+                                                Toast.makeText(this, "Story archived.", Toast.LENGTH_SHORT).show()
+                                                open("Feed")
+                                            }
+                                        } catch (error: Exception) {
+                                            runOnUiThread {
+                                                Toast.makeText(this, error.message ?: "Could not archive this Story.", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }.start()
+                                }
+                                .show()
+                        }, Color.WHITE, 1)
+                    }
                 }
                 section(actionButton("Back to Feed") { open("Feed") }, Color.WHITE, 1)
             }
