@@ -9,7 +9,6 @@ Deno.test("Story IDs accept UUIDs and reject malformed or non-string input", () 
   assertEquals(validateStoryId({}), null);
 });
 
-import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
   assertEquals(validateProfileUpdates({ display_name: "  Alex  ", bio: " Hello " }), {
