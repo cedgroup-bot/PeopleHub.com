@@ -15,6 +15,10 @@ object StoryRepository {
         return result.optJSONObject("story") ?: throw IllegalStateException("PeopleHub did not return your Story.")
     }
 
+    fun archive(storyId: String) {
+        ProfileRepository.gateway("story_archive", JSONObject().put("story_id", storyId))
+    }
+
     fun delete(storyId: String) {
         ProfileRepository.gateway("story_delete", JSONObject().put("story_id", storyId))
     }
