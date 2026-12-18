@@ -23,6 +23,7 @@ Deno.test({
       verifyFirebaseToken: async (token) => {
         if (token === "test-account-a") return { sub: uidA, email_verified: true };
         if (token === "test-account-b") return { sub: uidB, email_verified: true };
+        if (token === "test-account-unverified") return { sub: uidA, email_verified: false };
         throw new Error("Unknown test identity");
       },
       createAdminClient: () => admin,
@@ -64,6 +65,17 @@ Deno.test({
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ action, ...extra }),
         }));
+
+      const missingAuth = await handler(new Request("http://localhost/firebase-profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "story_archive", story_id: archivedStoryId }),
+      }));
+      assertEquals(missingAuth.status, 401, "Missing bearer token must be rejected");
+      const invalidAuth = await call("not-a-valid-test-token", "story_archive", { story_id: archivedStoryId });
+      assertEquals(invalidAuth.status, 401, "Invalid Firebase token must be rejected");
+      const unverifiedAuth = await call("test-account-unverified", "story_archive", { story_id: archivedStoryId });
+      assertEquals(unverifiedAuth.status, 403, "Unverified Firebase identity must be rejected");
 
       const ownerArchive = await call("test-account-a", "story_archive", { story_id: archivedStoryId });
       assertEquals(ownerArchive.status, 200, "Account A must archive its own active Story");
