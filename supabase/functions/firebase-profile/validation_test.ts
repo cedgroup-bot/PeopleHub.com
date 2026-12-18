@@ -1,4 +1,14 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { validateStoryId, validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
+
+Deno.test("Story IDs accept UUIDs and reject malformed or non-string input", () => {
+  assertEquals(validateStoryId("550e8400-e29b-41d4-a716-446655440000"), "550e8400-e29b-41d4-a716-446655440000");
+  assertEquals(validateStoryId("not-a-uuid"), null);
+  assertEquals(validateStoryId("550e8400-e29b-41d4-a716-44665544000g"), null);
+  assertEquals(validateStoryId(null), null);
+  assertEquals(validateStoryId({}), null);
+});
+
 import { validateComment, validatePost, validatePostDestination, validatePostMediaPaths, validatePostMediaUpload, validateProfileUpdates, validateReaction, validateStory } from "./validation.ts";
 
 Deno.test("profile updates accept only supported valid values", () => {
