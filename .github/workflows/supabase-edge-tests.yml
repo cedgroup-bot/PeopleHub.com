@@ -5,6 +5,8 @@ on:
     paths:
       - "supabase/functions/firebase-profile/**"
       - "supabase/functions/video-gateway/**"
+      - "supabase/migrations/**"
+      - "supabase/config.toml"
       - ".github/workflows/supabase-edge-tests.yml"
   push:
     branches:
@@ -12,6 +14,8 @@ on:
     paths:
       - "supabase/functions/firebase-profile/**"
       - "supabase/functions/video-gateway/**"
+      - "supabase/migrations/**"
+      - "supabase/config.toml"
       - ".github/workflows/supabase-edge-tests.yml"
 
 permissions:
@@ -29,12 +33,30 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start disposable local Supabase database
+        run: supabase start
+
       - name: Type check Firebase profile gateway
         run: deno check supabase/functions/firebase-profile/index.ts
 
       - name: Run Firebase profile validation tests
         if: hashFiles('supabase/functions/firebase-profile/validation_test.ts') != ''
         run: deno test supabase/functions/firebase-profile/validation_test.ts
+
+      - name: Run Story archive database authorization tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$(supabase status -o env)"
+          test -n "${API_URL:-}"
+          test -n "${SERVICE_ROLE_KEY:-}"
+          SUPABASE_URL="$API_URL" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
+            deno test --allow-env --allow-net supabase/functions/firebase-profile/story_archive_integration_test.ts
 
       - name: Type check video gateway
         if: hashFiles('supabase/functions/video-gateway/index.ts') != ''

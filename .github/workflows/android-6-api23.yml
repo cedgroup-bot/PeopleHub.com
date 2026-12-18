@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! gradle --no-daemon --console=plain assembleDebug > assemble-debug.log 2>&1; then
+          if ! gradle --no-daemon --console=plain --max-workers=1 -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process assembleDebug > assemble-debug.log 2>&1; then
             echo 'Debug APK assembly failed. Printing the complete Gradle failure section and final log context.'
             if grep -n -F 'What went wrong:' assemble-debug.log; then
               sed -n '/What went wrong:/,$p' assemble-debug.log
