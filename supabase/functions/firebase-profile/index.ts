@@ -805,7 +805,7 @@ Deno.serve(async (req: Request) => {
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const { data: story, error } = await admin.from("stories").insert({
       author_id: currentProfile.id, body, visibility, expires_at: expiresAt,
-    }).select("id,author_id,body,visibility,created_at,expires_at").single();
+    }).select("id,author_id,body,visibility,created_at,expires_at,archived_at").single();
     if (error || !story) return json(500, { error: "Could not publish your Story." });
     return json(201, { story });
   }
@@ -817,14 +817,14 @@ Deno.serve(async (req: Request) => {
     const friendIds = [...new Set((friendships ?? []).map((f) => f.requester_id === currentProfile.id ? f.addressee_id : f.requester_id))];
     const visibleIds = [...friendIds, currentProfile.id];
     const activeAfter = new Date().toISOString();
-    const storyFields = "id,author_id,body,visibility,created_at,expires_at";
+    const storyFields = "id,author_id,body,visibility,created_at,expires_at,archived_at";
     const [friendStories, publicStories] = await Promise.all([
-      admin.from("stories").select(storyFields).gt("expires_at", activeAfter).is("deleted_at", null)
+      admin.from("stories").select(storyFields).gt("expires_at", activeAfter).is("deleted_at", null).is("archived_at", null)
         .in("author_id", visibleIds).order("created_at", { ascending: false }).limit(100),
       // Public Stories must be queried independently; restricting this query to
       // friend IDs accidentally hid public Stories from non-friends.
       admin.from("stories").select(storyFields).eq("visibility", "public")
-        .gt("expires_at", activeAfter).is("deleted_at", null)
+        .gt("expires_at", activeAfter).is("deleted_at", null).is("archived_at", null)
         .order("created_at", { ascending: false }).limit(100),
     ]);
     if (friendStories.error || publicStories.error) return json(500, { error: "Could not load active Stories." });
@@ -845,6 +845,19 @@ Deno.serve(async (req: Request) => {
       result.push({ ...story, author });
     }
     return json(200, { stories: result });
+  }
+
+  if (action === "story_archive") {
+    const storyId = typeof input.story_id === "string" ? input.story_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storyId)) return json(400, { error: "A valid story_id is required." });
+    const archivedAt = new Date().toISOString();
+    const { data, error } = await admin.from("stories").update({ archived_at: archivedAt })
+      .eq("id", storyId).eq("author_id", currentProfile.id)
+      .is("archived_at", null).is("deleted_at", null).gt("expires_at", archivedAt)
+      .select("id,archived_at").maybeSingle();
+    if (error) return json(500, { error: "Could not archive this Story." });
+    if (!data) return json(404, { error: "Active Story not found." });
+    return json(200, { archived: true, story: data });
   }
 
   if (action === "story_delete") {
