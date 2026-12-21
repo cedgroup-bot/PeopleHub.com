@@ -6,6 +6,7 @@ on:
       - "supabase/functions/firebase-profile/**"
       - "supabase/functions/video-gateway/**"
       - "supabase/functions/messenger-turn-credentials/**"
+      - "supabase/functions/firebase-realtime-token/**"
       - ".github/workflows/supabase-edge-tests.yml"
   push:
     branches:
@@ -13,6 +14,8 @@ on:
     paths:
       - "supabase/functions/firebase-profile/**"
       - "supabase/functions/video-gateway/**"
+      - "supabase/functions/messenger-turn-credentials/**"
+      - "supabase/functions/firebase-realtime-token/**"
       - ".github/workflows/supabase-edge-tests.yml"
 
 permissions:
@@ -42,6 +45,12 @@ jobs:
 
       - name: Run TURN credential tests
         run: deno test supabase/functions/messenger-turn-credentials/turn-credentials_test.ts
+
+      - name: Type check Firebase Realtime token gateway
+        run: deno check supabase/functions/firebase-realtime-token/index.ts
+
+      - name: Run Firebase Realtime token tests
+        run: deno test supabase/functions/firebase-realtime-token/index_test.ts
 
       - name: Type check video gateway
         if: hashFiles('supabase/functions/video-gateway/index.ts') != ''
