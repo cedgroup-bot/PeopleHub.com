@@ -72,7 +72,7 @@ export async function authorizeDirectCall(admin: any, uid: string, callId: strin
   const { data: members, error: membersError } = await admin.from("conversation_members")
     .select("user_id").eq("conversation_id", call.conversation_id);
   if (membersError) throw new Error("Could not verify current conversation membership.");
-  const currentMembers = new Set((members ?? []).map(member => member.user_id));
+  const currentMembers = new Set((members ?? []).map((member: { user_id: string }) => member.user_id));
   if (currentMembers.size !== 2 || !currentMembers.has(profileId) || !currentMembers.has(otherId)) {
     return { ok: false as const, status: 403, error: "The call participants are no longer both members of this conversation." };
   }
