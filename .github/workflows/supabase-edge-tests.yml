@@ -13,6 +13,7 @@ on:
     branches:
       - main
       - fix/facehub-official-supabase-config-main
+      - fix/facehub-turn-firebase-identity
       - fix/facehub-firebase-project-id
     paths:
       - "supabase/functions/firebase-profile/**"
