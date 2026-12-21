@@ -25,6 +25,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 
@@ -46,6 +47,7 @@ class MainActivity : Activity() {
     private var notificationsMenuLabel: TextView? = null
     private val realtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var notificationsRealtimeStarted = false
+    private var activeMessageSubscription: Job? = null
     private var profileReady = false
     private var signedProfile = JSONObject()
     private var feedPosts: List<JSONObject> = emptyList()
@@ -240,6 +242,10 @@ class MainActivity : Activity() {
     }
 
     private fun open(tab: String) {
+        if (!tab.startsWith("Chat: ")) {
+            activeMessageSubscription?.cancel()
+            activeMessageSubscription = null
+        }
         if (selected != tab) screenHistory.addLast(selected)
         selected = tab
         render()
@@ -249,9 +255,15 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (screenHistory.isNotEmpty()) {
             selected = screenHistory.removeLast()
+            if (!selected.startsWith("Chat: ")) {
+                activeMessageSubscription?.cancel()
+                activeMessageSubscription = null
+            }
             render()
         } else if (selected != "Feed") {
             selected = "Feed"
+            activeMessageSubscription?.cancel()
+            activeMessageSubscription = null
             render()
         } else super.onBackPressed()
     }
@@ -1252,7 +1264,11 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun chatScreen(title: String) {
+    private fun chatScreen(title: String, subscribeRealtime: Boolean = true) {
+        if (subscribeRealtime) {
+            activeMessageSubscription?.cancel()
+            activeMessageSubscription = null
+        }
         heading(title.removePrefix("Chat: "), "Direct messages")
         val conversationId = activeConversationId
         if (conversationId.isNullOrBlank()) {
@@ -1287,7 +1303,22 @@ class MainActivity : Activity() {
                             catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not send message.", Toast.LENGTH_LONG).show() } }
                         }.start()
                     }, Color.WHITE, 1)
-                    section(actionButton("Refresh messages") { chatScreen(title) }, Color.WHITE, 1)
+                    section(actionButton("Refresh messages") { chatScreen(title, subscribeRealtime = false) }, Color.WHITE, 1)
+                }
+                if (subscribeRealtime) {
+                    activeMessageSubscription = MessagingRealtime.subscribe(
+                        conversationId,
+                        realtimeScope,
+                        onError = { error ->
+                            if (activeConversationId == conversationId && selected.startsWith("Chat: ")) {
+                                Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                    ) {
+                        if (activeConversationId == conversationId && selected.startsWith("Chat: ")) {
+                            chatScreen(title, subscribeRealtime = false)
+                        }
+                    }
                 }
             } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not load messages.", Toast.LENGTH_LONG).show() } }
         }.start()
