@@ -64,9 +64,15 @@ jobs:
             tail -n 300 gradle-build.log
             echo '::endgroup::'
           fi
-      # Artifact uploads are paused because this repository's GitHub Actions
-      # artifact-storage quota is exhausted. The signed production APK is
-      # published independently to cedgroup-bot/PeopleHub-Releases.
+      - name: Upload debug APK for PR testing
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: facehub-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Explain debug artifact availability
         if: success()
         run: |
