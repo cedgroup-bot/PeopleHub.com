@@ -104,7 +104,7 @@ object CallSignalingRealtime {
             var channel: io.github.jan.supabase.realtime.RealtimeChannel? = null
             try {
                 client.realtime.setAuth(withContext(Dispatchers.IO) { RealtimeTokenRepository.fetch() })
-                val activeChannel = client.realtime.channel(topic)
+                val activeChannel = client.realtime.channel(topic) {}
                 channel = activeChannel
                 val changes = activeChannel.postgresChangeFlow<PostgresAction>(schema = "public") {
                     table = tableName
