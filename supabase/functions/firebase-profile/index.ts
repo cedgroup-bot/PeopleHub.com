@@ -28,11 +28,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any, profileId: string) {
   if (!post) return false;
   if (post.author_id === profileId || post.visibility === "public") return true;
-  if (post.visibility !== "friends") return false;
-  const { data, error } = await admin.from("friend_requests").select("id")
-    .eq("status", "accepted")
-    .or(`and(requester_id.eq.${profileId},recipient_id.eq.${post.author_id}),and(requester_id.eq.${post.author_id},recipient_id.eq.${profileId})`)
-    .limit(1);
+  if (post.visibility !== "followers") return false;
+  const { data, error } = await admin.from("follows").select("follower_id")
+    .eq("follower_id", profileId).eq("following_id", post.author_id).limit(1);
   if (error) throw error;
   return (data ?? []).length > 0;
 }
@@ -152,76 +150,82 @@ Deno.serve(async (req: Request) => {
   if (action === "profile_get") {
     if (currentProfile) return json(200, { profile: currentProfile });
     const email = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : "";
+    if (!email) return json(403, { error: "A verified Firebase email address is required to link your FaceHUB account." });
 
-    // Preserve existing Supabase-authenticated accounts by linking only an
-    // email-confirmed Supabase user to the already-verified Firebase identity.
-    if (!email) {
-      return json(403, { error: "A verified Firebase email address is required to link your PeopleHub account." });
+    // Every social table references auth.users(id). Create or link that identity
+    // first, then use the same UUID for profiles.id and firebase_uid.
+    let authUser: { id: string; email?: string } | null = null;
+    for (let page = 1; page <= 100; page++) {
+      const { data: authUsers, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+      if (error) {
+        console.error("Auth identity lookup failed", error.message);
+        return json(500, { error: "Could not safely resolve your FaceHUB identity." });
+      }
+      const matches = authUsers.users.filter((user) => user.email?.trim().toLowerCase() === email);
+      if (matches.length > 1) return json(409, { error: "Multiple accounts match this email. Contact FaceHUB support before linking." });
+      if (matches.length === 1) {
+        if (!matches[0].email_confirmed_at) return json(403, { error: "The matching account email is not confirmed." });
+        authUser = matches[0];
+        break;
+      }
+      if (authUsers.users.length < 1000) break;
     }
-    {
-      // Supabase Auth's admin list is paginated. Search beyond the first page
-      // so established accounts are never silently duplicated after 1,000 users.
-      let matchingUser: { id: string; email?: string; email_confirmed_at?: string | null } | null = null;
-      for (let page = 1; page <= 100; page++) {
-        const { data: authUsers, error: authUsersError } = await admin.auth.admin.listUsers({
-          page,
-          perPage: 1000,
-        });
-        if (authUsersError) {
-          console.error("Legacy account lookup failed", authUsersError.message);
-          return json(500, { error: "Could not safely link your existing PeopleHub account." });
-        }
-        const matches = authUsers.users.filter((user) =>
-          user.email?.trim().toLowerCase() === email && !!user.email_confirmed_at
-        );
-        if (matches.length > 1) {
-          return json(409, { error: "Multiple existing accounts match this email. Contact PeopleHub support before linking." });
-        }
-        if (matches.length === 1) {
-          matchingUser = matches[0];
-          break;
-        }
-        if (authUsers.users.length < 1000) break;
+
+    let createdAuthUser = false;
+    if (!authUser) {
+      const tokenName = typeof claims.name === "string" ? claims.name.trim() : "";
+      const displayName = (tokenName || email.split("@")[0] || "FaceHUB member").slice(0, 80);
+      const { data, error } = await admin.auth.admin.createUser({
+        email,
+        email_confirm: true,
+        user_metadata: { display_name: displayName, firebase_uid: uid, auth_provider: "firebase" },
+        app_metadata: { provider: "firebase", providers: ["firebase"], firebase_uid: uid },
+      });
+      if (error || !data.user) {
+        console.error("Supabase identity creation failed", error?.message ?? "unknown");
+        return json(409, { error: "Could not create the linked FaceHUB account. Check whether this email already has a Supabase account." });
       }
-      if (matchingUser) {
-        const { data: legacyProfile, error: legacyProfileError } = await admin
-          .from("profiles").select(PROFILE_FIELDS).eq("id", matchingUser.id).maybeSingle();
-        if (legacyProfileError) {
-          console.error("Legacy profile lookup failed", legacyProfileError.code);
-          return json(500, { error: "Could not safely link your existing PeopleHub account." });
-        }
-        if (legacyProfile) {
-          if (legacyProfile.firebase_uid && legacyProfile.firebase_uid !== uid) {
-            return json(409, { error: "This PeopleHub account is already linked to another sign-in." });
-          }
-          const { data: linked, error: linkError } = await admin.from("profiles")
-            .update({ firebase_uid: uid, updated_at: new Date().toISOString() })
-            .eq("id", matchingUser.id).is("firebase_uid", null)
-            .select(PROFILE_FIELDS).maybeSingle();
-          if (linkError) {
-            console.error("Legacy account link failed", linkError.code);
-            return json(409, { error: "Could not link this Firebase account to the existing PeopleHub profile." });
-          }
-          if (linked) return json(200, { profile: linked, linked_existing_account: true });
-          const { data: raced } = await resolveProfile(admin, uid);
-          if (raced) return json(200, { profile: raced, linked_existing_account: true });
-          return json(409, { error: "This PeopleHub account changed while it was being linked. Please sign in again." });
-        }
+      authUser = data.user;
+      createdAuthUser = true;
+    }
+
+    const { data: existingProfile, error: existingProfileError } = await admin
+      .from("profiles").select(PROFILE_FIELDS).eq("id", authUser.id).maybeSingle();
+    if (existingProfileError) {
+      console.error("Profile lookup by auth identity failed", existingProfileError.code);
+      if (createdAuthUser) await admin.auth.admin.deleteUser(authUser.id);
+      return json(500, { error: "Could not load your FaceHUB profile." });
+    }
+    if (existingProfile?.firebase_uid && existingProfile.firebase_uid !== uid) {
+      if (createdAuthUser) await admin.auth.admin.deleteUser(authUser.id);
+      return json(409, { error: "This account is already linked to another Firebase identity." });
+    }
+    if (existingProfile?.firebase_uid === uid) return json(200, { profile: existingProfile });
+    if (existingProfile) {
+      const { data: linked, error } = await admin.from("profiles")
+        .update({ firebase_uid: uid, updated_at: new Date().toISOString() })
+        .eq("id", authUser.id).is("firebase_uid", null).select(PROFILE_FIELDS).maybeSingle();
+      if (error) {
+        console.error("Existing account link failed", error.code);
+        return json(409, { error: "Could not link your existing FaceHUB account." });
       }
+      if (linked) return json(200, { profile: linked, linked_existing_account: true });
+      const { data: raced } = await resolveProfile(admin, uid);
+      if (raced) return json(200, { profile: raced, linked_existing_account: true });
+      return json(409, { error: "Your account changed while it was being linked. Please sign in again." });
     }
 
     const tokenName = typeof claims.name === "string" ? claims.name.trim() : "";
-    const displayName = tokenName || email.split("@")[0] || "PeopleHub member";
-    const { data: created, error: insertError } = await admin
-      .from("profiles")
-      .insert({ id: crypto.randomUUID(), firebase_uid: uid, display_name: displayName.slice(0, 80), bio: "" })
-      .select(PROFILE_FIELDS)
-      .single();
-    if (!insertError && created) return json(200, { profile: created });
+    const displayName = (tokenName || email.split("@")[0] || "FaceHUB member").slice(0, 80);
+    const { data: created, error: insertError } = await admin.from("profiles")
+      .insert({ id: authUser.id, firebase_uid: uid, display_name: displayName, bio: "" })
+      .select(PROFILE_FIELDS).single();
+    if (!insertError && created) return json(200, { profile: created, created_auth_identity: createdAuthUser });
     const { data: raced, error: retryError } = await resolveProfile(admin, uid);
     if (!retryError && raced) return json(200, { profile: raced });
     console.error("Profile creation failed", insertError?.code ?? "unknown");
-    return json(500, { error: "Could not create the PeopleHub profile." });
+    if (createdAuthUser) await admin.auth.admin.deleteUser(authUser.id);
+    return json(500, { error: "Could not create your FaceHUB profile." });
   }
 
   if (!currentProfile) return json(404, { error: "PeopleHub profile not found." });
@@ -505,7 +509,7 @@ Deno.serve(async (req: Request) => {
       admin.from("posts").select(POST_FIELDS).eq("author_id", currentProfile.id)
         .order("created_at", { ascending: false }).limit(30),
       friendIds.length
-        ? admin.from("posts").select(POST_FIELDS).in("author_id", friendIds).eq("visibility", "friends")
+        ? admin.from("posts").select(POST_FIELDS).in("author_id", friendIds).eq("visibility", "followers")
             .order("created_at", { ascending: false }).limit(30)
         : Promise.resolve({ data: [], error: null }),
     ]);
