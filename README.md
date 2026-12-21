@@ -1,6 +1,6 @@
-# PeopleHub
+# FaceHUB
 
-PeopleHub is a native Android social networking application.
+FaceHUB is a native Android social networking application.
 
 ## Initial navigation
 - Feed
@@ -12,9 +12,9 @@ The Menu and Messenger entry points are separate from the four primary destinati
 
 ## In-app updates
 Open Menu → Check for Updates. When an update is available, choose Update Now.
-PeopleHub downloads the signed APK and opens Android's package installer. Android
+FaceHUB downloads the signed APK and opens Android's package installer. Android
 requires the user to confirm installation. If Android blocks installation because
-install permission is missing, grant permission for PeopleHub and return to the app.
+install permission is missing, grant permission for FaceHUB and return to the app.
 If the installer does not open, the downloaded update is retained so installation
 can be retried from the app.
 
