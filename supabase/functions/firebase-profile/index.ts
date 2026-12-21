@@ -98,7 +98,7 @@ Deno.serve(async (req: Request) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
-    return json(503, { error: "PeopleHub data service is not configured." });
+    return json(503, { error: "FaceHUB data service is not configured." });
   }
 
   const admin = createClient(supabaseUrl, serviceRoleKey, {
@@ -120,12 +120,12 @@ Deno.serve(async (req: Request) => {
   const { data: profile, error: profileError } = await resolveProfile(admin, uid);
   if (profileError) {
     console.error("Profile lookup failed", profileError.code);
-    return json(500, { error: "Could not load the PeopleHub profile." });
+    return json(500, { error: "Could not load the FaceHUB profile." });
   }
 
   let currentProfile = profile;
   if (!currentProfile && action !== "profile_get") {
-    return json(409, { error: "Create your PeopleHub profile before using social features." });
+    return json(409, { error: "Create your FaceHUB profile before using social features." });
   }
 
   if (action === "media_upload_prepare") {
@@ -228,7 +228,7 @@ Deno.serve(async (req: Request) => {
     return json(500, { error: "Could not create your FaceHUB profile." });
   }
 
-  if (!currentProfile) return json(404, { error: "PeopleHub profile not found." });
+  if (!currentProfile) return json(404, { error: "FaceHUB profile not found." });
   if (action.startsWith("group_") || action === "group_list" || action === "group_create") return json(501, { error: "Groups are not implemented in the official FaceHUB database schema yet." });
 
   if (action === "profile_update") {
