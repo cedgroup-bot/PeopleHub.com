@@ -7,11 +7,11 @@ import org.json.JSONObject
 object CommunityRepository {
     fun createPage(name: String, description: String = ""): JSONObject =
         ProfileRepository.gateway("page_create", JSONObject().put("name", name).put("description", description))
-            .optJSONObject("page") ?: throw IllegalStateException("PeopleHub did not return the new Page.")
+            .optJSONObject("page") ?: throw IllegalStateException("FaceHUB did not return the new Page.")
 
     fun createGroup(name: String, description: String = "", privacy: String = "public"): JSONObject =
         ProfileRepository.gateway("group_create", JSONObject().put("name", name).put("description", description).put("privacy", privacy))
-            .optJSONObject("group") ?: throw IllegalStateException("PeopleHub did not return the new Group.")
+            .optJSONObject("group") ?: throw IllegalStateException("FaceHUB did not return the new Group.")
 
     fun myPages(): List<JSONObject> {
         val rows = ProfileRepository.gateway("page_list").optJSONArray("pages") ?: JSONArray()
@@ -25,7 +25,7 @@ object CommunityRepository {
 
     fun joinGroup(groupId: String): JSONObject =
         ProfileRepository.gateway("group_join", JSONObject().put("group_id", groupId))
-            .optJSONObject("membership") ?: throw IllegalStateException("PeopleHub did not return the Group membership request.")
+            .optJSONObject("membership") ?: throw IllegalStateException("FaceHUB did not return the Group membership request.")
 
     fun pendingGroupMembers(groupId: String): List<JSONObject> {
         val rows = ProfileRepository.gateway("group_member_requests", JSONObject().put("group_id", groupId))
