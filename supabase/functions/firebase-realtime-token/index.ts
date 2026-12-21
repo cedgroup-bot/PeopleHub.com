@@ -105,7 +105,7 @@ export async function issueRealtimeToken(
   if (error) throw new Error("Could not resolve the linked FaceHUB profile.");
   if (!profile?.id) throw new Error("This Firebase account is not linked to a FaceHUB profile.");
 
-  const issuer = `${supabaseUrl.replace(/\\/$/, "")}/auth/v1`;
+  const issuer = `${supabaseUrl.replace(/\/$/, "")}/auth/v1`;
   const { token, expiresAt } = await mintRealtimeJwt(profile.id, firebaseUid, signingJwkJson, nowSeconds, issuer);
   return { token, expiresAt, profileId: profile.id };
 }
