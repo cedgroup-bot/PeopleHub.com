@@ -734,7 +734,13 @@ Deno.serve(async (req: Request) => {
         .select("id,post_id,author_id,body,created_at")
         .eq("post_id", postId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
       if (error) { console.error("Comment read failed", error.code); return json(500, { error: "Could not load comments." }); }
-      return json(200, { comments: data ?? [] });
+      try {
+        const comments = await attachPostAuthors(admin, (data ?? []) as Array<Record<string, unknown>>);
+        return json(200, { comments });
+      } catch (authorError) {
+        console.error("Comment author lookup failed", authorError);
+        return json(500, { error: "Could not load comment authors." });
+      }
     }
 
     if (action === "comment_create") {
