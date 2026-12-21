@@ -91,7 +91,7 @@ object MessagingRealtime {
                 val initialToken = withContext(Dispatchers.IO) { RealtimeTokenRepository.fetch() }
                 client.realtime.setAuth(initialToken)
 
-                val activeChannel = client.realtime.channel("facehub-messages-$conversationId")
+                val activeChannel = client.realtime.channel("facehub-messages-$conversationId") {}
                 channel = activeChannel
                 val messageChanges = activeChannel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                     table = "messages"
