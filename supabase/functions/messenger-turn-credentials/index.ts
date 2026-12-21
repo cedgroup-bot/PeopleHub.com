@@ -41,9 +41,9 @@ export async function verifyFaceHubFirebaseToken(token: string) {
 
 /** TURN credentials are issued only to a linked FaceHUB identity that belongs
  * to a direct conversation and has no block relationship with the other member. */
-export async function authorizeDirectCall(admin: ReturnType<typeof createClient>, uid: string, conversationId: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)) {
-    return { ok: false as const, status: 400, error: "A valid conversation_id is required." };
+export async function authorizeDirectCall(admin: ReturnType<typeof createClient>, uid: string, callId: string) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(callId)) {
+    return { ok: false as const, status: 400, error: "A valid call_id is required." };
   }
 
   const { data: profile, error: profileError } = await admin.from("profiles")
@@ -51,33 +51,24 @@ export async function authorizeDirectCall(admin: ReturnType<typeof createClient>
   if (profileError) throw new Error("Could not resolve the linked FaceHUB identity.");
   if (!profile) return { ok: false as const, status: 403, error: "This Firebase account is not linked to a FaceHUB profile." };
 
-  const { data: conversation, error: conversationError } = await admin.from("conversations")
-    .select("id,kind").eq("id", conversationId).maybeSingle();
-  if (conversationError) throw new Error("Could not verify the conversation.");
-  if (!conversation || conversation.kind !== "direct") {
-    return { ok: false as const, status: 404, error: "An eligible direct conversation was not found." };
+  const { data: call, error: callError } = await admin.from("call_sessions")
+    .select("id,conversation_id,caller_id,callee_id,status").eq("id", callId).maybeSingle();
+  if (callError) throw new Error("Could not verify the call session.");
+  if (!call || (call.caller_id !== profile.id && call.callee_id !== profile.id)) {
+    return { ok: false as const, status: 404, error: "An eligible call session was not found." };
+  }
+  if (call.status !== "ringing" && call.status !== "accepted") {
+    return { ok: false as const, status: 409, error: "This call is no longer eligible for TURN credentials." };
   }
 
-  const { data: membership, error: membershipError } = await admin.from("conversation_members")
-    .select("user_id").eq("conversation_id", conversationId).eq("user_id", profile.id).maybeSingle();
-  if (membershipError) throw new Error("Could not verify call membership.");
-  if (!membership) return { ok: false as const, status: 403, error: "You are not a member of this conversation." };
-
-  const { data: others, error: othersError } = await admin.from("conversation_members")
-    .select("user_id").eq("conversation_id", conversationId).neq("user_id", profile.id).limit(2);
-  if (othersError) throw new Error("Could not verify the other call participant.");
-  if (!others || others.length !== 1) {
-    return { ok: false as const, status: 403, error: "This conversation does not have exactly one other participant." };
-  }
-
-  const otherId = others[0].user_id;
+  const otherId = call.caller_id === profile.id ? call.callee_id : call.caller_id;
   const { data: blocked, error: blockedError } = await admin.from("blocked_users").select("blocker_id")
     .or(`and(blocker_id.eq.${profile.id},blocked_id.eq.${otherId}),and(blocker_id.eq.${otherId},blocked_id.eq.${profile.id})`)
     .limit(1);
   if (blockedError) throw new Error("Could not verify call permissions.");
   if (blocked?.length) return { ok: false as const, status: 403, error: "Calls are unavailable because one participant has blocked the other." };
 
-  return { ok: true as const, profileId: profile.id, otherId };
+  return { ok: true as const, profileId: profile.id, otherId, callId: call.id };
 }
 
 export async function handleRequest(request: Request): Promise<Response> {
@@ -114,9 +105,9 @@ export async function handleRequest(request: Request): Promise<Response> {
     return jsonResponse({ error: "Request body must be valid JSON." }, 400);
   }
 
-  const conversationId = typeof input.conversation_id === "string" ? input.conversation_id : "";
+  const callId = typeof input.call_id === "string" ? input.call_id : "";
   try {
-    const authorizationResult = await authorizeDirectCall(admin, identity.uid, conversationId);
+    const authorizationResult = await authorizeDirectCall(admin, identity.uid, callId);
     if (!authorizationResult.ok) return jsonResponse({ error: authorizationResult.error }, authorizationResult.status);
 
     const meteredDomain = Deno.env.get("METERED_DOMAIN") || "";
