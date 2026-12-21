@@ -83,7 +83,14 @@ export async function handleRequest(req: Request): Promise<Response> {
     const { data: call, error: createError } = await admin.from("call_sessions")
       .insert({ conversation_id: conversationId, caller_id: actorId, callee_id: calleeId, call_type: callType, status: "ringing" })
       .select("id,conversation_id,caller_id,callee_id,call_type,status,created_at").single();
-    if (createError || !call) return reply(500, { error: "Could not create the call session." });
+    if (createError || !call) {
+      // The partial unique index is the final concurrency guard: two callers
+      // cannot create simultaneous active calls for the same conversation.
+      if (createError?.code === "23505") {
+        return reply(409, { error: "A call was started in this conversation moments ago." });
+      }
+      return reply(500, { error: "Could not create the call session." });
+    }
     return reply(201, { call });
   }
 
