@@ -25,14 +25,26 @@ import java.net.URL
 internal object RealtimeTokenRepository {
     private var cachedToken: String? = null
     private var cachedExpirySeconds: Long = 0L
+    private var cachedFirebaseUid: String? = null
 
     @Synchronized
     fun fetch(): String {
-        val now = System.currentTimeMillis() / 1000L
-        cachedToken?.takeIf { cachedExpirySeconds > now + 5 * 60 }?.let { return it }
         val user = FirebaseAuth.getInstance().currentUser
-            ?: throw IllegalStateException("Sign in to connect Messenger.")
+            ?: run {
+                cachedToken = null
+                cachedExpirySeconds = 0L
+                cachedFirebaseUid = null
+                throw IllegalStateException("Sign in to connect Messenger.")
+            }
+        // Never reuse a Realtime JWT across Firebase accounts in the same process.
+        if (cachedFirebaseUid != user.uid) {
+            cachedToken = null
+            cachedExpirySeconds = 0L
+            cachedFirebaseUid = null
+        }
         if (!user.isEmailVerified) throw IllegalStateException("Verify your email to connect Messenger.")
+        val now = System.currentTimeMillis() / 1000L
+        cachedToken?.takeIf { cachedFirebaseUid == user.uid && cachedExpirySeconds > now + 5 * 60 }?.let { return it }
         val firebaseToken = Tasks.await(user.getIdToken(true)).token
             ?: throw IllegalStateException("Firebase did not provide an ID token.")
 
@@ -63,6 +75,7 @@ internal object RealtimeTokenRepository {
             if (expiry <= now) throw IllegalStateException("Realtime authorization returned an expired token.")
             cachedToken = token
             cachedExpirySeconds = expiry
+            cachedFirebaseUid = user.uid
             return token
         } finally {
             connection.disconnect()
