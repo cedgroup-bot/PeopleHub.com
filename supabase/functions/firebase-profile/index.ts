@@ -1073,8 +1073,13 @@ Deno.serve(async (req: Request) => {
       if (readError) return json(500, { error: "Messages loaded, but read status could not be updated." });
       return json(200, { messages, next_before: nextBefore });
     }
+    const { data: otherMembers, error: otherMembersError } = await admin.from("conversation_members")
+      .select("user_id").eq("conversation_id", conversationId).neq("user_id", currentProfile.id).limit(1);
+    if (otherMembersError) return json(500, { error: "Could not verify conversation participants." });
+    const otherId = otherMembers?.[0]?.user_id;
+    if (!otherId) return json(404, { error: "Conversation participant not found." });
     const { data: blocked, error: blockedError } = await admin.from("blocked_users").select("blocker_id")
-      .or(`and(blocker_id.eq.${currentProfile.id},blocked_id.eq.${(await admin.from("conversation_members").select("user_id").eq("conversation_id", conversationId).neq("user_id", currentProfile.id).limit(1)).data?.[0]?.user_id ?? ""}),and(blocker_id.eq.${(await admin.from("conversation_members").select("user_id").eq("conversation_id", conversationId).neq("user_id", currentProfile.id).limit(1)).data?.[0]?.user_id ?? ""},blocked_id.eq.${currentProfile.id})`).limit(1);
+      .or(`and(blocker_id.eq.${currentProfile.id},blocked_id.eq.${otherId}),and(blocker_id.eq.${otherId},blocked_id.eq.${currentProfile.id})`).limit(1);
     if (blockedError) return json(500, { error: "Could not verify messaging permissions." });
     if (blocked?.length) return json(403, { error: "Messaging is unavailable because one account has blocked the other." });
     const body = typeof input.body === "string" ? input.body.trim() : "";
