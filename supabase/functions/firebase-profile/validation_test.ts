@@ -21,8 +21,8 @@ Deno.test("username accepts safe punctuation and enforces maximum length", () =>
   assertEquals(validateProfileUpdates({ username: "casey.dev_01" }), { ok: true, updates: { username: "casey.dev_01" } });
   assertEquals(validateProfileUpdates({ username: "x".repeat(31) }).ok, false);
 });
-Deno.test("post validation trims text and defaults visibility to friends", () => {
-  assertEquals(validatePost({ body: "  Hello world  " }), { ok: true, body: "Hello world", visibility: "friends" });
+Deno.test("post validation maps legacy friends visibility to the official followers audience", () => {
+  assertEquals(validatePost({ body: "  Hello world  " }), { ok: true, body: "Hello world", visibility: "followers" });
 });
 Deno.test("post validation rejects blank, oversized, unsupported and non-string visibility", () => {
   assertEquals(validatePost({ body: " " }).ok, false);
@@ -58,7 +58,7 @@ Deno.test("post destinations default to profile and validate Page or Group UUIDs
 Deno.test("Story validation trims text, defaults audience, and enforces bounds", () => {
   assertEquals(validateStory({ body: "  A moment  " }), { ok: true, body: "A moment", visibility: "friends" });
   assertEquals(validateStory({ body: " " }).ok, false);
-  assertEquals(validateStory({ body: "x".repeat(1001) }).ok, false);
+  assertEquals(validateStory({ body: "x".repeat(241) }).ok, false);
   assertEquals(validateStory({ body: "Hello", visibility: "public" }), { ok: true, body: "Hello", visibility: "public" });
   assertEquals(validateStory({ body: "Hello", visibility: "private" }).ok, false);
   assertEquals(validateStory({ body: 123 }).ok, false);
@@ -85,7 +85,7 @@ Deno.test("post media paths enforce four unique files maximum", () => {
 Deno.test("photo-only posts are valid but empty posts are rejected", () => {
   assertEquals(validatePost({ body: " " }).ok, false);
   assertEquals(validatePost({ body: " ", media_paths: ["firebase-user/550e8400-e29b-41d4-a716-446655440000.jpg"] }), {
-    ok: true, body: "", visibility: "friends",
+    ok: true, body: "", visibility: "followers",
   });
 });
 
