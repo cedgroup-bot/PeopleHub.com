@@ -625,6 +625,9 @@ Deno.serve(async (req: Request) => {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(postId)) {
       return json(400, { error: "A valid post_id is required." });
     }
+    if (input.destination_type && input.destination_type !== "profile") {
+      return json(501, { error: "Only profile reposts are supported by the official repost table." });
+    }
     const { data: post, error: postError } = await admin.from("posts")
       .select("id,author_id,visibility").eq("id", postId).maybeSingle();
     if (postError) return json(500, { error: "Could not load the post." });
@@ -633,29 +636,18 @@ Deno.serve(async (req: Request) => {
     catch (accessError) { console.error("Repost access check failed", accessError); return json(500, { error: "Could not verify repost access." }); }
     if (!post || !allowed) return json(404, { error: "Post not found." });
     if (post.author_id === currentProfile.id) return json(400, { error: "You cannot repost your own post." });
-    if (input.destination_type && input.destination_type !== "profile") return json(501, { error: "Only profile reposts are supported by the official repost table." });
-    const { data: existing, error: existingError } = await admin.from("post_reposts").select("id")
-        .eq("post_id", postId).eq("destination_type", destinationType).eq(destinationColumn, destinationId).maybeSingle();
-      if (existingError) return json(500, { error: "Could not check the existing repost." });
-      if (existing) return json(200, { reposted: false, already_reposted: true });
-      const { data: repost, error } = await admin.from("post_reposts")
-        .insert({ post_id: postId, user_id: currentProfile.id, destination_type: destinationType, ...destination, caption })
-        .select("id,post_id,user_id,destination_type,page_id,group_id,caption,created_at").single();
-      if (error || !repost) return json(500, { error: "Could not repost to this destination." });
-      return json(201, { reposted: true, repost });
-    }
     const { data: existing, error: existingError } = await admin.from("post_reposts")
       .select("id").eq("source_post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
     if (existingError) return json(500, { error: "Could not check your repost." });
     if (existing) return json(200, { reposted: false, already_reposted: true });
-    const { data: share, error } = await admin.from("post_reposts")
+    const { data: repost, error } = await admin.from("post_reposts")
       .insert({ source_post_id: postId, user_id: currentProfile.id, caption })
       .select("id,source_post_id,user_id,caption,created_at").single();
-    if (error || !share) {
+    if (error || !repost) {
       console.error("Repost create failed", error?.code ?? "unknown");
       return json(500, { error: "Could not repost this post." });
     }
-    return json(201, { reposted: true, share });
+    return json(201, { reposted: true, repost });
   }
 
   if (action === "comment_read" || action === "comment_create" || action === "comment_delete") {
