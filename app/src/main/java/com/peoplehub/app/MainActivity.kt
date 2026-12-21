@@ -89,6 +89,18 @@ class MainActivity : Activity() {
             refreshUnreadNotificationsCount()
             startNotificationsRealtime()
         }
+        messengerRealtime?.let { active ->
+            realtimeScope.launch {
+                runCatching { active.refreshAuth() }
+                    .onFailure { error ->
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                Toast.makeText(this@MainActivity, error.message ?: "Messenger authentication refresh failed.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1359,10 +1371,17 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        realtimeScope.launch { runCatching { messengerRealtime?.stop() } }
+        val activeMessenger = messengerRealtime
         messengerRealtime = null
         messengerRealtimeConversationId = null
-        realtimeScope.cancel()
+        // Keep the scope alive until the websocket channel has been removed.
+        realtimeScope.launch {
+            try {
+                runCatching { activeMessenger?.stop() }
+            } finally {
+                realtimeScope.cancel()
+            }
+        }
         super.onDestroy()
     }
 
