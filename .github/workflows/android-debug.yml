@@ -2,7 +2,7 @@ name: Android Debug Build
 
 on:
   push:
-    branches: [ main, feat/notifications-android-data, fix/facehub-official-supabase-config-main ]
+    branches: [ main, feat/notifications-android-data, fix/facehub-official-supabase-config-main, fix/facehub-firebase-project-id ]
   pull_request:
     branches: [ main, fix/facehub-official-supabase-config-main ]
   workflow_dispatch:
