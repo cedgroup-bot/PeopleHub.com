@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { decodeProtectedHeader, exportJWK, generateKeyPair, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
+import { decodeProtectedHeader, exportJWK, generateKeyPair, importJWK, jwtVerify, type JWK } from "https://deno.land/x/jose@v5.9.6/index.ts";
 import { mintRealtimeJwt } from "./index.ts";
 
 const profileId = "00000000-0000-4000-8000-000000000001";
@@ -33,8 +33,7 @@ Deno.test("FACEHUB Realtime JWT uses the configured asymmetric Supabase signing 
   assertEquals(result.expiresAt, 2_000_000_480);
 });
 
-async function importPublicJwk(jwk: Record<string, unknown>) {
-  const { importJWK } = await import("https://deno.land/x/jose@v5.9.6/index.ts");
+async function importPublicJwk(jwk: JWK) {
   return await importJWK(jwk, "ES256");
 }
 
