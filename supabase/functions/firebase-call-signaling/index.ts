@@ -94,6 +94,18 @@ export async function handleRequest(req: Request): Promise<Response> {
   if (callError) return reply(500, { error: "Could not load the call session." });
   if (!call || (call.caller_id !== actorId && call.callee_id !== actorId)) return reply(404, { error: "Call session not found." });
 
+  const { data: conversation, error: conversationError } = await admin.from("conversations")
+    .select("id,kind").eq("id", call.conversation_id).maybeSingle();
+  if (conversationError) return reply(500, { error: "Could not verify the direct conversation." });
+  const { data: currentMembers, error: membersError } = await admin.from("conversation_members")
+    .select("user_id").eq("conversation_id", call.conversation_id);
+  if (membersError) return reply(500, { error: "Could not verify current call membership." });
+  const memberIds = new Set((currentMembers ?? []).map(member => member.user_id));
+  if (!conversation || conversation.kind !== "direct" || memberIds.size !== 2 ||
+      !memberIds.has(call.caller_id) || !memberIds.has(call.callee_id)) {
+    return reply(403, { error: "Call participants are no longer both members of this direct conversation." });
+  }
+
   if (action === "call_signal") {
     if (call.status !== "ringing" && call.status !== "accepted") return reply(409, { error: "This call is no longer active." });
     const signalType = input.signal_type;
