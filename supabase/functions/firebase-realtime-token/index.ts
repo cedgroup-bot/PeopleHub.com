@@ -19,6 +19,28 @@ function reply(status: number, body: Record<string, unknown>) {
 }
 
 /** Firebase is the login authority; the profile link determines the Postgres auth.uid(). */
+export async function mintRealtimeJwt(profileId: string, firebaseUid: string, jwtSecret: string, nowSeconds: number) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(profileId)) {
+    throw new Error("A valid linked FaceHUB profile UUID is required.");
+  }
+  if (!firebaseUid || !jwtSecret || jwtSecret.length < 32 || !Number.isSafeInteger(nowSeconds) || nowSeconds <= 0) {
+    throw new Error("Realtime token signing inputs are invalid.");
+  }
+  const expiresAt = nowSeconds + 8 * 60;
+  const token = await new SignJWT({
+    role: "authenticated",
+    aud: "authenticated",
+    app_metadata: { provider: "firebase", providers: ["firebase"], firebase_uid: firebaseUid },
+  })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setSubject(profileId)
+    .setIssuedAt(nowSeconds)
+    .setExpirationTime(expiresAt)
+    .setIssuer("facehub-firebase-realtime")
+    .sign(new TextEncoder().encode(jwtSecret));
+  return { token, expiresAt };
+}
+
 export async function issueRealtimeToken(
   firebaseIdToken: string,
   supabaseUrl: string,
@@ -46,26 +68,14 @@ export async function issueRealtimeToken(
   if (error) throw new Error("Could not resolve the linked FaceHUB profile.");
   if (!profile?.id) throw new Error("This Firebase account is not linked to a FaceHUB profile.");
 
-  const expiresAt = nowSeconds + 8 * 60;
-  const token = await new SignJWT({
-    role: "authenticated",
-    aud: "authenticated",
-    app_metadata: { provider: "firebase", providers: ["firebase"], firebase_uid: firebaseUid },
-  })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setSubject(profile.id)
-    .setIssuedAt(nowSeconds)
-    .setExpirationTime(expiresAt)
-    .setIssuer("facehub-firebase-realtime")
-    .sign(new TextEncoder().encode(jwtSecret));
-
+  const { token, expiresAt } = await mintRealtimeJwt(profile.id, firebaseUid, jwtSecret, nowSeconds);
   return { token, expiresAt, profileId: profile.id };
 }
 
 export async function handleRequest(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply(405, { error: "POST required" });
-  const match = /^Bearer\\s+(\\S+)$/i.exec(req.headers.get("Authorization") || "");
+  const match = /^Bearer\s+(\S+)$/i.exec(req.headers.get("Authorization") || "");
   if (!match) return reply(401, { error: "Firebase sign-in is required." });
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
