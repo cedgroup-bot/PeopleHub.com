@@ -18,17 +18,17 @@ fi
 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb logcat -c
-adb shell monkey -p com.peoplehub.app 1
+adb shell monkey -p com.facehub.app 1
 sleep 15
 adb logcat -d -t 6000 > api23-logcat.txt
-adb shell dumpsys package com.peoplehub.app > api23-package.txt
+adb shell dumpsys package com.facehub.app > api23-package.txt
 adb shell dumpsys activity activities > api23-activities.txt
 
 if grep -E 'FATAL EXCEPTION|NoClassDefFoundError|VerifyError|NoSuchMethodError|Unable to start.*com\.peoplehub\.app' api23-logcat.txt; then
   echo "Android 6 runtime crash detected."
   exit 1
 fi
-if ! grep -E 'mResumedActivity|topResumedActivity' api23-activities.txt | grep -F 'com.peoplehub.app/'; then
+if ! grep -E 'mResumedActivity|topResumedActivity' api23-activities.txt | grep -F 'com.facehub.app/'; then
   echo "PeopleHub is not the resumed foreground activity after cold start."
   exit 1
 fi
