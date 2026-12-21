@@ -1203,7 +1203,7 @@ class MainActivity : Activity() {
     }
 
     private fun messengerScreen() {
-        heading("Messenger", "Private conversations with your accepted PeopleHub friends.")
+        heading("Messenger", "Private conversations with people on FaceHUB.")
         val search = EditText(this).apply { hint = "Find a friend by name or username"; setSingleLine(true) }
         section(search, Color.WHITE, 8)
         section(actionButton("Find friends to message") {
@@ -1216,15 +1216,13 @@ class MainActivity : Activity() {
                         section(label("People", 18, ink, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }, Color.WHITE, 1)
                         if (people.isEmpty()) section(label("No matching members.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
                         people.forEach { person ->
-                            val isFriend = person.optString("friendship_status") == "accepted"
-                            friendRow(person, if (isFriend) "Message" else "Add friend first") {
-                                if (!isFriend) Toast.makeText(this, "Messaging is available after the friend request is accepted.", Toast.LENGTH_LONG).show()
-                                else Thread {
+                            friendRow(person, "Message") {
+                                Thread {
                                     try {
                                         val conversation = MessagingRepository.createConversation(person.optString("id"))
                                         runOnUiThread {
                                             activeConversationId = conversation.optString("id")
-                                            open("Chat: " + person.optString("display_name", "PeopleHub member"))
+                                            open("Chat: " + person.optString("display_name", "FaceHUB member"))
                                         }
                                     } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not start chat.", Toast.LENGTH_LONG).show() } }
                                 }.start()
