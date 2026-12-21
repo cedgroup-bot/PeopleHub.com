@@ -4,7 +4,7 @@ import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
-import io.github.jan.supabase.realtime.updateAuth
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CoroutineScope
@@ -43,7 +43,7 @@ class FaceHubMessengerRealtime(
         val activeChannel = client.channel("facehub-messages-$conversationId")
         val changes = activeChannel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
-            filter = "conversation_id=eq.$conversationId"
+            filter("conversation_id", FilterOperator.EQ, conversationId)
         }
 
         channel = activeChannel
@@ -86,7 +86,7 @@ class FaceHubMessengerRealtime(
     private suspend fun applyFirebaseToken(user: FirebaseUser, forceRefresh: Boolean) {
         val token = user.getIdToken(forceRefresh).await().token
             ?: error("Firebase did not return an ID token.")
-        channel?.updateAuth(token) ?: client.realtime.setAuth(token)
+        client.realtime.setAuth(token)
     }
 
     suspend fun stop() {
