@@ -29,8 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** GitHub Releases updater. Release notes must include versionCode: N and mandatory: true|false. */
 object GitHubReleaseUpdater {
-    private const val RELEASE_API = "https://api.github.com/repos/cedgroup-bot/FaceHUB-Releases/releases?per_page=10"
-    private const val APK_ASSET = "FaceHUB.apk"
+    private const val RELEASE_API = "https://api.github.com/repos/cedgroup-bot/PeopleHub-Releases/releases?per_page=10"
+    private const val APK_ASSET = "PeopleHub.apk"
     private const val PREFS = "peoplehub_update_prefs"
     private const val KEY_DISMISSED = "dismissed_version"
     private const val KEY_DOWNLOAD_ID = "active_download_id"
