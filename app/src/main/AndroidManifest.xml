@@ -14,6 +14,9 @@
             android:name=".PackageInstallStatusReceiver"
             android:exported="false" />
         <activity
+            android:name=".ChatCustomizationActivity"
+            android:exported="false" />
+        <activity
             android:name=".AuthActivity"
             android:exported="false" />
         <activity
