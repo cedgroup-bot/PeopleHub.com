@@ -62,11 +62,6 @@ export async function authorizeDirectCall(admin: ReturnType<typeof createClient>
   }
 
   const otherId = call.caller_id === profile.id ? call.callee_id : call.caller_id;
-  const { data: blocked, error: blockedError } = await admin.from("blocked_users").select("blocker_id")
-    .or(`and(blocker_id.eq.${profile.id},blocked_id.eq.${otherId}),and(blocker_id.eq.${otherId},blocked_id.eq.${profile.id})`)
-    .limit(1);
-  if (blockedError) throw new Error("Could not verify call permissions.");
-  if (blocked?.length) return { ok: false as const, status: 403, error: "Calls are unavailable because one participant has blocked the other." };
 
   return { ok: true as const, profileId: profile.id, otherId, callId: call.id };
 }
