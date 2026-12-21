@@ -10,6 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        applicationId = "com.facehub.app"
         // Firebase Authentication 24.0.1 supports Android API 23 (Android 6.0).
         minSdk = 23
         targetSdk = 35
