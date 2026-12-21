@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class MainActivity : Activity() {
     private val teal = Color.rgb(24, 119, 242)
@@ -58,6 +59,8 @@ class MainActivity : Activity() {
     private var profilePostsError: String? = null
     private var activePost: JSONObject? = null
     private var activeConversationId: String? = null
+    private var messengerRealtime: FaceHubMessengerRealtime? = null
+    private var messengerRealtimeConversationId: String? = null
     private var activeStory: JSONObject? = null
     private var storiesCache: List<JSONObject> = emptyList()
     private var storiesLoading = false
@@ -1288,6 +1291,7 @@ class MainActivity : Activity() {
                         }.start()
                     }, Color.WHITE, 1)
                     section(actionButton("Refresh messages") { chatScreen(title) }, Color.WHITE, 1)
+                    startMessengerRealtime(title, conversationId)
                 }
             } catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message ?: "Could not load messages.", Toast.LENGTH_LONG).show() } }
         }.start()
@@ -1314,7 +1318,50 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun startMessengerRealtime(title: String, conversationId: String) {
+        if (messengerRealtimeConversationId == conversationId && messengerRealtime != null) return
+        realtimeScope.launch {
+            runCatching { messengerRealtime?.stop() }
+            messengerRealtime = null
+            messengerRealtimeConversationId = null
+            try {
+                val subscription = FaceHubMessengerRealtime(
+                    conversationId = conversationId,
+                    scope = realtimeScope,
+                    onMessage = {
+                        runOnUiThread {
+                            if (activeConversationId == conversationId && selected == title && !isFinishing && !isDestroyed) {
+                                chatScreen(title)
+                            }
+                        }
+                    },
+                    onError = { error ->
+                        runOnUiThread {
+                            if (activeConversationId == conversationId && selected == title) {
+                                Toast.makeText(this@MainActivity, error.message ?: "Messenger connection error.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                )
+                subscription.start()
+                messengerRealtime = subscription
+                messengerRealtimeConversationId = conversationId
+            } catch (error: Exception) {
+                messengerRealtime = null
+                messengerRealtimeConversationId = null
+                runOnUiThread {
+                    if (activeConversationId == conversationId && selected == title) {
+                        Toast.makeText(this@MainActivity, error.message ?: "Could not connect to Messenger.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
+        realtimeScope.launch { runCatching { messengerRealtime?.stop() } }
+        messengerRealtime = null
+        messengerRealtimeConversationId = null
         realtimeScope.cancel()
         super.onDestroy()
     }
