@@ -225,6 +225,7 @@ Deno.serve(async (req: Request) => {
   }
 
   if (!currentProfile) return json(404, { error: "PeopleHub profile not found." });
+  if (action.startsWith("group_") || action === "group_list" || action === "group_create") return json(501, { error: "Groups are not implemented in the official FaceHUB database schema yet." });
 
   if (action === "profile_update") {
     const validation = validateProfileUpdates(input);
@@ -691,7 +692,7 @@ Deno.serve(async (req: Request) => {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(commentId)) {
       return json(400, { error: "A valid comment_id is required." });
     }
-    const { data: removed, error } = await admin.from("comments").update({ deleted_at: new Date().toISOString() })
+    const { data: removed, error } = await admin.from("comments").delete()
       .eq("id", commentId).eq("post_id", postId).eq("author_id", currentProfile.id)
       .select("id").maybeSingle();
     if (error) { console.error("Comment delete failed", error.code); return json(500, { error: "Could not delete comment." }); }
