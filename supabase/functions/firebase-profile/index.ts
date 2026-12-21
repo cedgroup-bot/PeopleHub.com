@@ -14,7 +14,7 @@ const corsHeaders = {
   "Content-Type": "application/json",
 };
 const PROFILE_FIELDS = "id,username,display_name,bio,avatar_url,cover_url,firebase_uid";
-const POST_FIELDS = "id,author_id,body,visibility,page_id,group_id,created_at,updated_at";
+const POST_FIELDS = "id,author_id,body,visibility,created_at,updated_at";
 
 function json(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), { status, headers: corsHeaders });
@@ -26,13 +26,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 
 async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any, profileId: string) {
-  if (!post || post.deleted_at) return false;
+  if (!post) return false;
   if (post.author_id === profileId || post.visibility === "public") return true;
-  if (post.visibility !== "friends") return false;
-  const { data, error } = await admin.from("friendships").select("id")
-    .eq("status", "accepted")
-    .or(`and(requester_id.eq.${profileId},addressee_id.eq.${post.author_id}),and(requester_id.eq.${post.author_id},addressee_id.eq.${profileId})`)
-    .limit(1);
+  if (post.visibility !== "followers") return false;
+  const { data, error } = await admin.from("follows").select("follower_id")
+    .eq("follower_id", profileId).eq("following_id", post.author_id).limit(1);
   if (error) throw error;
   return (data ?? []).length > 0;
 }
@@ -152,79 +150,86 @@ Deno.serve(async (req: Request) => {
   if (action === "profile_get") {
     if (currentProfile) return json(200, { profile: currentProfile });
     const email = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : "";
+    if (!email) return json(403, { error: "A verified Firebase email address is required to link your FaceHUB account." });
 
-    // Preserve existing Supabase-authenticated accounts by linking only an
-    // email-confirmed Supabase user to the already-verified Firebase identity.
-    if (!email) {
-      return json(403, { error: "A verified Firebase email address is required to link your PeopleHub account." });
+    // Every social table references auth.users(id). Create or link that identity
+    // first, then use the same UUID for profiles.id and firebase_uid.
+    let authUser: { id: string; email?: string } | null = null;
+    for (let page = 1; page <= 100; page++) {
+      const { data: authUsers, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+      if (error) {
+        console.error("Auth identity lookup failed", error.message);
+        return json(500, { error: "Could not safely resolve your FaceHUB identity." });
+      }
+      const matches = authUsers.users.filter((user) => user.email?.trim().toLowerCase() === email);
+      if (matches.length > 1) return json(409, { error: "Multiple accounts match this email. Contact FaceHUB support before linking." });
+      if (matches.length === 1) {
+        if (!matches[0].email_confirmed_at) return json(403, { error: "The matching account email is not confirmed." });
+        authUser = matches[0];
+        break;
+      }
+      if (authUsers.users.length < 1000) break;
     }
-    {
-      // Supabase Auth's admin list is paginated. Search beyond the first page
-      // so established accounts are never silently duplicated after 1,000 users.
-      let matchingUser: { id: string; email?: string; email_confirmed_at?: string | null } | null = null;
-      for (let page = 1; page <= 100; page++) {
-        const { data: authUsers, error: authUsersError } = await admin.auth.admin.listUsers({
-          page,
-          perPage: 1000,
-        });
-        if (authUsersError) {
-          console.error("Legacy account lookup failed", authUsersError.message);
-          return json(500, { error: "Could not safely link your existing PeopleHub account." });
-        }
-        const matches = authUsers.users.filter((user) =>
-          user.email?.trim().toLowerCase() === email && !!user.email_confirmed_at
-        );
-        if (matches.length > 1) {
-          return json(409, { error: "Multiple existing accounts match this email. Contact PeopleHub support before linking." });
-        }
-        if (matches.length === 1) {
-          matchingUser = matches[0];
-          break;
-        }
-        if (authUsers.users.length < 1000) break;
+
+    let createdAuthUser = false;
+    if (!authUser) {
+      const tokenName = typeof claims.name === "string" ? claims.name.trim() : "";
+      const displayName = (tokenName || email.split("@")[0] || "FaceHUB member").slice(0, 80);
+      const { data, error } = await admin.auth.admin.createUser({
+        email,
+        email_confirm: true,
+        user_metadata: { display_name: displayName, firebase_uid: uid, auth_provider: "firebase" },
+        app_metadata: { provider: "firebase", providers: ["firebase"], firebase_uid: uid },
+      });
+      if (error || !data.user) {
+        console.error("Supabase identity creation failed", error?.message ?? "unknown");
+        return json(409, { error: "Could not create the linked FaceHUB account. Check whether this email already has a Supabase account." });
       }
-      if (matchingUser) {
-        const { data: legacyProfile, error: legacyProfileError } = await admin
-          .from("profiles").select(PROFILE_FIELDS).eq("id", matchingUser.id).maybeSingle();
-        if (legacyProfileError) {
-          console.error("Legacy profile lookup failed", legacyProfileError.code);
-          return json(500, { error: "Could not safely link your existing PeopleHub account." });
-        }
-        if (legacyProfile) {
-          if (legacyProfile.firebase_uid && legacyProfile.firebase_uid !== uid) {
-            return json(409, { error: "This PeopleHub account is already linked to another sign-in." });
-          }
-          const { data: linked, error: linkError } = await admin.from("profiles")
-            .update({ firebase_uid: uid, updated_at: new Date().toISOString() })
-            .eq("id", matchingUser.id).is("firebase_uid", null)
-            .select(PROFILE_FIELDS).maybeSingle();
-          if (linkError) {
-            console.error("Legacy account link failed", linkError.code);
-            return json(409, { error: "Could not link this Firebase account to the existing PeopleHub profile." });
-          }
-          if (linked) return json(200, { profile: linked, linked_existing_account: true });
-          const { data: raced } = await resolveProfile(admin, uid);
-          if (raced) return json(200, { profile: raced, linked_existing_account: true });
-          return json(409, { error: "This PeopleHub account changed while it was being linked. Please sign in again." });
-        }
+      authUser = data.user;
+      createdAuthUser = true;
+    }
+
+    const { data: existingProfile, error: existingProfileError } = await admin
+      .from("profiles").select(PROFILE_FIELDS).eq("id", authUser.id).maybeSingle();
+    if (existingProfileError) {
+      console.error("Profile lookup by auth identity failed", existingProfileError.code);
+      if (createdAuthUser) await admin.auth.admin.deleteUser(authUser.id);
+      return json(500, { error: "Could not load your FaceHUB profile." });
+    }
+    if (existingProfile?.firebase_uid && existingProfile.firebase_uid !== uid) {
+      if (createdAuthUser) await admin.auth.admin.deleteUser(authUser.id);
+      return json(409, { error: "This account is already linked to another Firebase identity." });
+    }
+    if (existingProfile?.firebase_uid === uid) return json(200, { profile: existingProfile });
+    if (existingProfile) {
+      const { data: linked, error } = await admin.from("profiles")
+        .update({ firebase_uid: uid, updated_at: new Date().toISOString() })
+        .eq("id", authUser.id).is("firebase_uid", null).select(PROFILE_FIELDS).maybeSingle();
+      if (error) {
+        console.error("Existing account link failed", error.code);
+        return json(409, { error: "Could not link your existing FaceHUB account." });
       }
+      if (linked) return json(200, { profile: linked, linked_existing_account: true });
+      const { data: raced } = await resolveProfile(admin, uid);
+      if (raced) return json(200, { profile: raced, linked_existing_account: true });
+      return json(409, { error: "Your account changed while it was being linked. Please sign in again." });
     }
 
     const tokenName = typeof claims.name === "string" ? claims.name.trim() : "";
-    const displayName = tokenName || email.split("@")[0] || "PeopleHub member";
-    const { data: created, error: insertError } = await admin
-      .from("profiles")
-      .insert({ id: crypto.randomUUID(), firebase_uid: uid, display_name: displayName.slice(0, 80), bio: "" })
-      .select(PROFILE_FIELDS)
-      .single();
-    if (!insertError && created) return json(200, { profile: created });
+    const displayName = (tokenName || email.split("@")[0] || "FaceHUB member").slice(0, 80);
+    const { data: created, error: insertError } = await admin.from("profiles")
+      .insert({ id: authUser.id, firebase_uid: uid, display_name: displayName, bio: "" })
+      .select(PROFILE_FIELDS).single();
+    if (!insertError && created) return json(200, { profile: created, created_auth_identity: createdAuthUser });
     const { data: raced, error: retryError } = await resolveProfile(admin, uid);
     if (!retryError && raced) return json(200, { profile: raced });
     console.error("Profile creation failed", insertError?.code ?? "unknown");
-    return json(500, { error: "Could not create the PeopleHub profile." });
+    if (createdAuthUser) await admin.auth.admin.deleteUser(authUser.id);
+    return json(500, { error: "Could not create your FaceHUB profile." });
   }
 
   if (!currentProfile) return json(404, { error: "PeopleHub profile not found." });
+  if (action.startsWith("group_") || action === "group_list" || action === "group_create") return json(501, { error: "Groups are not implemented in the official FaceHUB database schema yet." });
 
   if (action === "profile_update") {
     const validation = validateProfileUpdates(input);
@@ -242,7 +247,9 @@ Deno.serve(async (req: Request) => {
     return json(200, { profile: updated });
   }
 
-  if (action === "page_create" || action === "group_create") {
+  if (action === "group_create" || action.startsWith("group_")) return json(501, { error: "Groups are not yet supported by the official FaceHUB database schema." });
+
+  if (action === "page_create") {
     const name = typeof input.name === "string" ? input.name.trim() : "";
     const description = typeof input.description === "string" ? input.description.trim() : "";
     if (name.length < 2 || name.length > 80) return json(400, { error: "Name must be between 2 and 80 characters." });
@@ -251,8 +258,8 @@ Deno.serve(async (req: Request) => {
       const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 42);
       const slug = `${slugBase || "page"}-${crypto.randomUUID().slice(0, 8)}`;
       const { data: page, error } = await admin.from("pages")
-        .insert({ owner_id: currentProfile.id, name, slug, description })
-        .select("id,owner_id,name,slug,description,created_at").single();
+        .insert({ created_by: currentProfile.id, name, description })
+        .select("id,created_by,name,description,created_at").single();
       if (error || !page) return json(500, { error: "Could not create this Page." });
       const { error: memberError } = await admin.from("page_members")
         .insert({ page_id: page.id, user_id: currentProfile.id, role: "owner" });
@@ -262,18 +269,7 @@ Deno.serve(async (req: Request) => {
       }
       return json(201, { page });
     }
-    const privacy = input.privacy === "private" ? "private" : "public";
-    const { data: group, error } = await admin.from("groups")
-      .insert({ owner_id: currentProfile.id, name, description, privacy })
-      .select("id,owner_id,name,description,privacy,created_at").single();
-    if (error || !group) return json(500, { error: "Could not create this Group." });
-    const { error: memberError } = await admin.from("group_members")
-      .insert({ group_id: group.id, user_id: currentProfile.id, role: "owner", status: "active" });
-    if (memberError) {
-      await admin.from("groups").delete().eq("id", group.id);
-      return json(500, { error: "Could not finish Group ownership setup." });
-    }
-    return json(201, { group });
+    return json(501, { error: "Groups are not yet supported by the official FaceHUB database schema." });
   }
 
   if (action === "group_join") {
@@ -379,7 +375,7 @@ Deno.serve(async (req: Request) => {
 
   if (action === "page_list") {
     const { data, error } = await admin.from("page_members")
-      .select("role,page:pages(id,name,slug,description,owner_id,created_at)")
+      .select("role,page:pages(id,name,description,created_by,created_at)")
       .eq("user_id", currentProfile.id);
     if (error) return json(500, { error: "Could not load your Pages." });
     return json(200, { pages: data ?? [] });
@@ -400,7 +396,8 @@ Deno.serve(async (req: Request) => {
     const destination = validatePostDestination(input);
     if (!destination.ok) return json(400, { error: destination.error });
     const { destinationType, destinationId } = destination;
-    const insert: Record<string, unknown> = { author_id: currentProfile.id, body, visibility, page_id: null, group_id: null };
+    if (destinationType !== "profile") return json(501, { error: "Page and Group publishing are not supported by the profile-posts table." });
+    const insert: Record<string, unknown> = { author_id: currentProfile.id, body, visibility };
     const mediaValidation = validatePostMediaPaths(input.media_paths, uid);
     if (!mediaValidation.ok) return json(400, { error: mediaValidation.error });
     const mediaPaths = mediaValidation.paths;
@@ -413,6 +410,7 @@ Deno.serve(async (req: Request) => {
       const fileMime = String(fileInfo.contentType ?? metadata.mimetype ?? metadata.contentType ?? "");
       if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > 8 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(fileMime)) return json(400, { error: "An uploaded photo has an unsupported format or size." });
     }
+    if (destinationType !== "profile") return json(501, { error: "Page and Group publishing require the dedicated destination-post workflow; profile posts are supported here." });
     if (destinationType !== "profile") {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) {
         return json(400, { error: "A valid destination_id is required." });
@@ -439,7 +437,7 @@ Deno.serve(async (req: Request) => {
       return json(500, { error: "Could not publish your post." });
     }
     if (mediaPaths.length) {
-      const rows = mediaPaths.map((storagePath, position) => ({ post_id: created.id, uploader_id: currentProfile.id, storage_path: storagePath, media_type: "image", position }));
+      const rows = mediaPaths.map((storagePath, position) => ({ post_id: created.id, owner_id: currentProfile.id, storage_path: storagePath, media_type: "image", position }));
       const { error: mediaError } = await admin.from("post_media").insert(rows);
       if (mediaError) {
         console.error("Post media metadata insert failed", mediaError.code);
@@ -457,62 +455,30 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  if (action === "page_feed_read" || action === "group_feed_read") {
-    const isPage = action === "page_feed_read";
-    let isPrivateGroup = false;
-    const id = typeof input.destination_id === "string" ? input.destination_id : "";
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
-      return json(400, { error: "A valid destination_id is required." });
+  if (action === "page_feed_read") {
+    const pageId = typeof input.destination_id === "string" ? input.destination_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pageId)) {
+      return json(400, { error: "A valid Page ID is required." });
     }
-    if (isPage) {
-      const { data: page, error: pageError } = await admin.from("pages").select("id").eq("id", id).maybeSingle();
-      if (pageError) return json(500, { error: "Could not load this Page." });
-      if (!page) return json(404, { error: "Page not found." });
-    } else {
-      const { data: group, error: groupError } = await admin.from("groups").select("id,privacy").eq("id", id).maybeSingle();
-      if (groupError) return json(500, { error: "Could not load this Group." });
-      if (!group) return json(404, { error: "Group not found." });
-      if (group.privacy === "private") {
-        isPrivateGroup = true;
-        const { data: membership, error } = await admin.from("group_members").select("id")
-          .eq("group_id", id).eq("user_id", currentProfile.id).eq("status", "active").maybeSingle();
-        if (error) return json(500, { error: "Could not verify Group membership." });
-        if (!membership) return json(403, { error: "Join this private Group to view its posts." });
-      }
-    }
-    const column = isPage ? "page_id" : "group_id";
-    const { data: posts, error } = await admin.from("posts").select(POST_FIELDS)
-      .eq(column, id).is("deleted_at", null).order("created_at", { ascending: false }).limit(50);
-    if (error) return json(500, { error: "Could not load this destination feed." });
-
-    // Public destination feeds still respect each post author's audience.
-    // Private Group members can see posts shared inside their private Group.
-    let visiblePosts = posts ?? [];
-    if (isPage || !isPrivateGroup) {
-      const filtered: typeof visiblePosts = [];
-      for (const post of visiblePosts) {
-        try {
-          if (await canViewPost(admin, post, currentProfile.id)) filtered.push(post);
-        } catch (accessError) {
-          console.error("Destination post visibility check failed", accessError);
-          return json(500, { error: "Could not verify destination post visibility." });
-        }
-      }
-      visiblePosts = filtered;
-    }
+    const { data: page, error: pageError } = await admin.from("pages").select("id").eq("id", pageId).maybeSingle();
+    if (pageError) return json(500, { error: "Could not load this Page." });
+    if (!page) return json(404, { error: "Page not found." });
+    const { data: posts, error } = await admin.from("page_posts")
+      .select("id,page_id,author_id,body,created_at,media_path,media_type,pinned")
+      .eq("page_id", pageId).order("created_at", { ascending: false }).limit(50);
+    if (error) return json(500, { error: "Could not load this Page feed." });
     try {
-      const enrichedPosts = await attachPostAuthors(admin, visiblePosts as Array<Record<string, unknown>>);
-      const withMedia = await attachPostMedia(admin, enrichedPosts);
-      return json(200, { posts: withMedia });
+      const enriched = await attachPostAuthors(admin, (posts ?? []).map((post) => ({ ...post, visibility: "public" })));
+      return json(200, { posts: enriched.map((post) => ({ ...post, media: post.media_path ? [{ storage_path: post.media_path, media_type: post.media_type }] : [] })) });
     } catch (authorError) {
-      console.error("Destination post author lookup failed", authorError);
-      return json(500, { error: "Could not load post authors." });
+      console.error("Page post author lookup failed", authorError);
+      return json(500, { error: "Could not load Page post authors." });
     }
   }
 
   if (action === "profile_posts_read") {
     const { data: ownPosts, error } = await admin.from("posts").select(POST_FIELDS)
-      .eq("author_id", currentProfile.id).is("deleted_at", null)
+      .eq("author_id", currentProfile.id)
       .order("created_at", { ascending: false }).limit(50);
     if (error) return json(500, { error: "Could not load your profile posts." });
     try {
@@ -526,25 +492,21 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "feed_read") {
-    const { data: links, error: friendshipError } = await admin.from("friendships")
-      .select("requester_id,addressee_id")
-      .eq("status", "accepted")
-      .or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`);
-    if (friendshipError) {
-      console.error("Friend lookup failed", friendshipError.code);
+    const { data: followRows, error: followError } = await admin.from("follows")
+      .select("following_id").eq("follower_id", currentProfile.id);
+    if (followError) {
+      console.error("Follow lookup failed", followError.code);
       return json(500, { error: "Could not load your feed." });
     }
-    const friendIds = [...new Set((links ?? []).map((link) =>
-      link.requester_id === currentProfile!.id ? link.addressee_id : link.requester_id
-    ))];
+    const friendIds = [...new Set((followRows ?? []).map((row) => row.following_id))];
     const [publicResult, ownResult, friendResult] = await Promise.all([
-      admin.from("posts").select(POST_FIELDS).eq("visibility", "public").is("deleted_at", null)
+      admin.from("posts").select(POST_FIELDS).eq("visibility", "public")
         .order("created_at", { ascending: false }).limit(30),
-      admin.from("posts").select(POST_FIELDS).eq("author_id", currentProfile.id).is("deleted_at", null)
+      admin.from("posts").select(POST_FIELDS).eq("author_id", currentProfile.id)
         .order("created_at", { ascending: false }).limit(30),
       friendIds.length
-        ? admin.from("posts").select(POST_FIELDS).in("author_id", friendIds).eq("visibility", "friends")
-            .is("deleted_at", null).order("created_at", { ascending: false }).limit(30)
+        ? admin.from("posts").select(POST_FIELDS).in("author_id", friendIds).eq("visibility", "followers")
+            .order("created_at", { ascending: false }).limit(30)
         : Promise.resolve({ data: [], error: null }),
     ]);
     if (publicResult.error || ownResult.error || friendResult.error) {
@@ -556,22 +518,22 @@ Deno.serve(async (req: Request) => {
       posts.set(item.id, item);
     }
     let feed = [...posts.values()];
-    const { data: myShares, error: shareReadError } = await admin.from("post_shares")
-      .select("post_id,caption,created_at").eq("user_id", currentProfile.id)
+    const { data: myShares, error: shareReadError } = await admin.from("post_reposts")
+      .select("source_post_id,caption,created_at").eq("user_id", currentProfile.id)
       .order("created_at", { ascending: false }).limit(30);
     if (shareReadError) {
       console.error("Repost lookup failed", shareReadError.code);
       return json(500, { error: "Could not load your feed." });
     }
-    const sharedIds = [...new Set((myShares ?? []).map((share) => share.post_id))];
+    const sharedIds = [...new Set((myShares ?? []).map((share) => share.source_post_id))];
     if (sharedIds.length) {
       const { data: sharedPosts, error: sharedPostError } = await admin.from("posts")
-        .select(POST_FIELDS).in("id", sharedIds).is("deleted_at", null);
+        .select(POST_FIELDS).in("id", sharedIds);
       if (sharedPostError) {
         console.error("Reposted post lookup failed", sharedPostError.code);
         return json(500, { error: "Could not load your feed." });
       }
-      const sharesByPost = new Map((myShares ?? []).map((share) => [share.post_id, share]));
+      const sharesByPost = new Map((myShares ?? []).map((share) => [share.source_post_id, share]));
       for (const sharedPost of sharedPosts ?? []) {
         const share = sharesByPost.get(sharedPost.id);
         if (posts.has(sharedPost.id)) {
@@ -609,7 +571,7 @@ Deno.serve(async (req: Request) => {
       if (row.user_id === currentProfile.id) myReactions.set(row.post_id, row.reaction);
     }
     const { data: commentRows, error: commentCountError } = feedIds.length
-      ? await admin.from("post_comments").select("post_id").in("post_id", feedIds).is("deleted_at", null)
+      ? await admin.from("comments").select("post_id").in("post_id", feedIds)
       : { data: [], error: null };
     if (commentCountError) {
       console.error("Comment count query failed", commentCountError.code);
@@ -642,7 +604,7 @@ Deno.serve(async (req: Request) => {
       return json(400, { error: "A valid post_id is required." });
     }
     const { data: post, error } = await admin.from("posts")
-      .select(POST_FIELDS).eq("id", postId).is("deleted_at", null).maybeSingle();
+      .select(POST_FIELDS).eq("id", postId).maybeSingle();
     if (error) return json(500, { error: "Could not load the post." });
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
@@ -664,56 +626,29 @@ Deno.serve(async (req: Request) => {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(postId)) {
       return json(400, { error: "A valid post_id is required." });
     }
+    if (input.destination_type && input.destination_type !== "profile") {
+      return json(501, { error: "Only profile reposts are supported by the official repost table." });
+    }
     const { data: post, error: postError } = await admin.from("posts")
-      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+      .select("id,author_id,visibility").eq("id", postId).maybeSingle();
     if (postError) return json(500, { error: "Could not load the post." });
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
     catch (accessError) { console.error("Repost access check failed", accessError); return json(500, { error: "Could not verify repost access." }); }
     if (!post || !allowed) return json(404, { error: "Post not found." });
     if (post.author_id === currentProfile.id) return json(400, { error: "You cannot repost your own post." });
-    const destinationType = input.destination_type === "page" || input.destination_type === "group" ? input.destination_type : "profile";
-    if (destinationType !== "profile") {
-      const destinationId = typeof input.destination_id === "string" ? input.destination_id : "";
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) return json(400, { error: "A valid destination_id is required." });
-      let permitted = false;
-      if (destinationType === "page") {
-        const { data: membership, error: memberError } = await admin.from("page_members").select("role")
-          .eq("page_id", destinationId).eq("user_id", currentProfile.id).in("role", ["owner", "admin", "editor"]).maybeSingle();
-        if (memberError) return json(500, { error: "Could not verify Page permissions." });
-        permitted = !!membership;
-      } else {
-        const { data: membership, error: memberError } = await admin.from("group_members").select("role")
-          .eq("group_id", destinationId).eq("user_id", currentProfile.id).eq("status", "active")
-          .in("role", ["owner", "admin", "moderator"]).maybeSingle();
-        if (memberError) return json(500, { error: "Could not verify Group permissions." });
-        permitted = !!membership;
-      }
-      if (!permitted) return json(403, { error: "You need Page editor/admin access or Group moderator/admin access to repost there." });
-      const destination = destinationType === "page" ? { page_id: destinationId, group_id: null } : { page_id: null, group_id: destinationId };
-      const destinationColumn = destinationType === "page" ? "page_id" : "group_id";
-      const { data: existing, error: existingError } = await admin.from("post_reposts").select("id")
-        .eq("post_id", postId).eq("destination_type", destinationType).eq(destinationColumn, destinationId).maybeSingle();
-      if (existingError) return json(500, { error: "Could not check the existing repost." });
-      if (existing) return json(200, { reposted: false, already_reposted: true });
-      const { data: repost, error } = await admin.from("post_reposts")
-        .insert({ post_id: postId, user_id: currentProfile.id, destination_type: destinationType, ...destination, caption })
-        .select("id,post_id,user_id,destination_type,page_id,group_id,caption,created_at").single();
-      if (error || !repost) return json(500, { error: "Could not repost to this destination." });
-      return json(201, { reposted: true, repost });
-    }
-    const { data: existing, error: existingError } = await admin.from("post_shares")
-      .select("id").eq("post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
+    const { data: existing, error: existingError } = await admin.from("post_reposts")
+      .select("id").eq("source_post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
     if (existingError) return json(500, { error: "Could not check your repost." });
     if (existing) return json(200, { reposted: false, already_reposted: true });
-    const { data: share, error } = await admin.from("post_shares")
-      .insert({ post_id: postId, user_id: currentProfile.id, caption })
-      .select("id,post_id,user_id,caption,created_at").single();
-    if (error || !share) {
+    const { data: repost, error } = await admin.from("post_reposts")
+      .insert({ source_post_id: postId, user_id: currentProfile.id, caption })
+      .select("id,source_post_id,user_id,caption,created_at").single();
+    if (error || !repost) {
       console.error("Repost create failed", error?.code ?? "unknown");
       return json(500, { error: "Could not repost this post." });
     }
-    return json(201, { reposted: true, share });
+    return json(201, { reposted: true, repost });
   }
 
   if (action === "comment_read" || action === "comment_create" || action === "comment_delete") {
@@ -722,7 +657,7 @@ Deno.serve(async (req: Request) => {
       return json(400, { error: "A valid post_id is required." });
     }
     const { data: post, error: postError } = await admin.from("posts")
-      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+      .select("id,author_id,visibility").eq("id", postId).maybeSingle();
     if (postError) return json(500, { error: "Could not load the post." });
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
@@ -730,9 +665,9 @@ Deno.serve(async (req: Request) => {
     if (!allowed) return json(404, { error: "Post not found." });
 
     if (action === "comment_read") {
-      const { data, error } = await admin.from("post_comments")
+      const { data, error } = await admin.from("comments")
         .select("id,post_id,author_id,body,created_at")
-        .eq("post_id", postId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
+        .eq("post_id", postId).order("created_at", { ascending: true }).limit(100);
       if (error) { console.error("Comment read failed", error.code); return json(500, { error: "Could not load comments." }); }
       try {
         const comments = await attachPostAuthors(admin, (data ?? []) as Array<Record<string, unknown>>);
@@ -746,7 +681,7 @@ Deno.serve(async (req: Request) => {
     if (action === "comment_create") {
       const validation = validateComment(input);
       if (!validation.ok) return json(400, { error: validation.error });
-      const { data, error } = await admin.from("post_comments")
+      const { data, error } = await admin.from("comments")
         .insert({ post_id: postId, author_id: currentProfile.id, body: validation.body })
         .select("id,post_id,author_id,body,created_at").single();
       if (error || !data) { console.error("Comment create failed", error?.code ?? "unknown"); return json(500, { error: "Could not publish comment." }); }
@@ -757,9 +692,9 @@ Deno.serve(async (req: Request) => {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(commentId)) {
       return json(400, { error: "A valid comment_id is required." });
     }
-    const { data: removed, error } = await admin.from("post_comments").update({ deleted_at: new Date().toISOString() })
+    const { data: removed, error } = await admin.from("comments").delete()
       .eq("id", commentId).eq("post_id", postId).eq("author_id", currentProfile.id)
-      .is("deleted_at", null).select("id").maybeSingle();
+      .select("id").maybeSingle();
     if (error) { console.error("Comment delete failed", error.code); return json(500, { error: "Could not delete comment." }); }
     if (!removed) return json(404, { error: "Comment not found or not owned by you." });
     return json(200, { deleted: true, comment_id: commentId });
@@ -771,7 +706,7 @@ Deno.serve(async (req: Request) => {
       return json(400, { error: "A valid post_id is required." });
     }
     const { data: post, error: postError } = await admin.from("posts")
-      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+      .select("id,author_id,visibility").eq("id", postId).maybeSingle();
     if (postError) return json(500, { error: "Could not load the post." });
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
@@ -810,27 +745,27 @@ Deno.serve(async (req: Request) => {
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const { data: story, error } = await admin.from("stories").insert({
-      author_id: currentProfile.id, body, visibility, expires_at: expiresAt,
-    }).select("id,author_id,body,visibility,created_at,expires_at").single();
+      user_id: currentProfile.id, text_content: body, media_type: "text", background: "linear-gradient(135deg,#1877f2,#6d28d9)", visibility, expires_at: expiresAt,
+    }).select("id,user_id,text_content,visibility,created_at,expires_at").single();
     if (error || !story) return json(500, { error: "Could not publish your Story." });
     return json(201, { story });
   }
 
   if (action === "story_read") {
-    const { data: friendships, error: friendError } = await admin.from("friendships").select("requester_id,addressee_id")
-      .eq("status", "accepted").or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`).limit(500);
+    const { data: friendships, error: friendError } = await admin.from("friend_requests").select("requester_id,recipient_id")
+      .eq("status", "accepted").or(`requester_id.eq.${currentProfile.id},recipient_id.eq.${currentProfile.id}`).limit(500);
     if (friendError) return json(500, { error: "Could not load Story friend access." });
-    const friendIds = [...new Set((friendships ?? []).map((f) => f.requester_id === currentProfile.id ? f.addressee_id : f.requester_id))];
+    const friendIds = [...new Set((friendships ?? []).map((f) => f.requester_id === currentProfile.id ? f.recipient_id : f.requester_id))];
     const visibleIds = [...friendIds, currentProfile.id];
     const activeAfter = new Date().toISOString();
-    const storyFields = "id,author_id,body,visibility,created_at,expires_at";
+    const storyFields = "id,user_id,text_content,visibility,created_at,expires_at";
     const [friendStories, publicStories] = await Promise.all([
-      admin.from("stories").select(storyFields).gt("expires_at", activeAfter).is("deleted_at", null)
-        .in("author_id", visibleIds).order("created_at", { ascending: false }).limit(100),
+      admin.from("stories").select(storyFields).gt("expires_at", activeAfter)
+        .in("user_id", visibleIds).order("created_at", { ascending: false }).limit(100),
       // Public Stories must be queried independently; restricting this query to
       // friend IDs accidentally hid public Stories from non-friends.
       admin.from("stories").select(storyFields).eq("visibility", "public")
-        .gt("expires_at", activeAfter).is("deleted_at", null)
+        .gt("expires_at", activeAfter)
         .order("created_at", { ascending: false }).limit(100),
     ]);
     if (friendStories.error || publicStories.error) return json(500, { error: "Could not load active Stories." });
@@ -841,12 +776,12 @@ Deno.serve(async (req: Request) => {
     const stories = [...uniqueStories.values()]
       .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100).reverse();
     const filtered = stories.filter((story) =>
-      story.author_id === currentProfile.id || story.visibility === "public" || (story.visibility === "friends" && friendIds.includes(story.author_id))
+      story.user_id === currentProfile.id || story.visibility === "public" || (story.visibility === "friends" && friendIds.includes(story.user_id))
     );
     const result = [];
     for (const story of filtered) {
       const { data: author, error: authorError } = await admin.from("profiles")
-        .select("id,username,display_name,avatar_url").eq("id", story.author_id).maybeSingle();
+        .select("id,username,display_name,avatar_url").eq("id", story.user_id).maybeSingle();
       if (authorError) return json(500, { error: "Could not load Story author." });
       result.push({ ...story, author });
     }
@@ -856,8 +791,8 @@ Deno.serve(async (req: Request) => {
   if (action === "story_delete") {
     const storyId = typeof input.story_id === "string" ? input.story_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storyId)) return json(400, { error: "A valid story_id is required." });
-    const { data, error } = await admin.from("stories").update({ deleted_at: new Date().toISOString() })
-      .eq("id", storyId).eq("author_id", currentProfile.id).is("deleted_at", null).select("id").maybeSingle();
+    const { data, error } = await admin.from("stories").delete()
+      .eq("id", storyId).eq("user_id", currentProfile.id).select("id").maybeSingle();
     if (error) return json(500, { error: "Could not delete this Story." });
     if (!data) return json(404, { error: "Story not found." });
     return json(200, { deleted: true });
@@ -871,11 +806,11 @@ Deno.serve(async (req: Request) => {
     const { data, error } = await admin.from("profiles").select("id,username,display_name,bio,avatar_url")
       .neq("id", currentProfile.id).or(`display_name.ilike.%${safeQuery}%,username.ilike.%${safeQuery}%`)
       .order("display_name", { ascending: true }).limit(30);
-    if (error) return json(500, { error: "Could not search PeopleHub members." });
-    const { data: relationships, error: relError } = await admin.from("friendships").select("id,requester_id,addressee_id,status")
-      .or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`);
-    if (relError) return json(500, { error: "Could not check existing friend relationships." });
-    const relByPerson = new Map((relationships ?? []).map((r) => [r.requester_id === currentProfile.id ? r.addressee_id : r.requester_id, r]));
+    if (error) return json(500, { error: "Could not search FaceHUB members." });
+    const { data: relationships, error: relError } = await admin.from("friend_requests")
+      .select("id,requester_id,recipient_id,status").or(`requester_id.eq.${currentProfile.id},recipient_id.eq.${currentProfile.id}`);
+    if (relError) return json(500, { error: "Could not check existing friend requests." });
+    const relByPerson = new Map((relationships ?? []).map((row) => [row.requester_id === currentProfile.id ? row.recipient_id : row.requester_id, row]));
     return json(200, { people: (data ?? []).map((person) => {
       const rel = relByPerson.get(person.id);
       return { ...person, friendship_id: rel?.id ?? null, friendship_status: rel?.status ?? null,
@@ -883,26 +818,39 @@ Deno.serve(async (req: Request) => {
     }) });
   }
   if (action === "friend_list") {
-    const { data: relationships, error } = await admin.from("friendships").select("id,requester_id,addressee_id,status,created_at")
-      .eq("status", "accepted").or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`)
+    const { data: relationships, error } = await admin.from("friend_requests")
+      .select("id,requester_id,recipient_id,status,created_at,updated_at")
+      .eq("status", "accepted").or(`requester_id.eq.${currentProfile.id},recipient_id.eq.${currentProfile.id}`)
       .order("updated_at", { ascending: false }).limit(500);
     if (error) return json(500, { error: "Could not load your friends." });
-    const ids = [...new Set((relationships ?? []).map((r) => r.requester_id === currentProfile.id ? r.addressee_id : r.requester_id))];
-    const { data: people, error: peopleError } = ids.length ? await admin.from("profiles").select("id,username,display_name,bio,avatar_url").in("id", ids) : { data: [], error: null };
+    const ids = [...new Set((relationships ?? []).map((row) => row.requester_id === currentProfile.id ? row.recipient_id : row.requester_id))];
+    const { data: people, error: peopleError } = ids.length
+      ? await admin.from("profiles").select("id,username,display_name,bio,avatar_url").in("id", ids)
+      : { data: [], error: null };
     if (peopleError) return json(500, { error: "Could not load friend profiles." });
-    const byId = new Map((people ?? []).map((p) => [p.id, p]));
-    return json(200, { friends: (relationships ?? []).map((r) => ({ friendship_id: r.id, profile: byId.get(r.requester_id === currentProfile.id ? r.addressee_id : r.requester_id) })).filter((r) => r.profile) });
+    const byId = new Map((people ?? []).map((person) => [person.id, person]));
+    return json(200, { friends: (relationships ?? []).map((row) => ({
+      friendship_id: row.id,
+      profile: byId.get(row.requester_id === currentProfile.id ? row.recipient_id : row.requester_id),
+    })).filter((row) => row.profile) });
   }
+
   if (action === "friend_requests") {
-    const { data: requests, error } = await admin.from("friendships").select("id,requester_id,created_at")
-      .eq("addressee_id", currentProfile.id).eq("status", "pending").order("created_at", { ascending: false }).limit(100);
+    const { data: requests, error } = await admin.from("friend_requests")
+      .select("id,requester_id,created_at").eq("recipient_id", currentProfile.id).eq("status", "pending")
+      .order("created_at", { ascending: false }).limit(100);
     if (error) return json(500, { error: "Could not load friend requests." });
-    const ids = (requests ?? []).map((r) => r.requester_id);
-    const { data: people, error: peopleError } = ids.length ? await admin.from("profiles").select("id,username,display_name,bio,avatar_url").in("id", ids) : { data: [], error: null };
+    const ids = [...new Set((requests ?? []).map((row) => row.requester_id))];
+    const { data: people, error: peopleError } = ids.length
+      ? await admin.from("profiles").select("id,username,display_name,bio,avatar_url").in("id", ids)
+      : { data: [], error: null };
     if (peopleError) return json(500, { error: "Could not load request profiles." });
-    const byId = new Map((people ?? []).map((p) => [p.id, p]));
-    return json(200, { requests: (requests ?? []).map((r) => ({ request_id: r.id, profile: byId.get(r.requester_id) })).filter((r) => r.profile) });
+    const byId = new Map((people ?? []).map((person) => [person.id, person]));
+    return json(200, { requests: (requests ?? []).map((row) => ({
+      request_id: row.id, profile: byId.get(row.requester_id),
+    })).filter((row) => row.profile) });
   }
+
   if (action === "friend_request") {
     const targetId = typeof input.profile_id === "string" ? input.profile_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetId)) return json(400, { error: "A valid profile_id is required." });
@@ -910,98 +858,121 @@ Deno.serve(async (req: Request) => {
     const { data: target, error: targetError } = await admin.from("profiles").select("id").eq("id", targetId).maybeSingle();
     if (targetError) return json(500, { error: "Could not verify this member." });
     if (!target) return json(404, { error: "Member not found." });
-    const { data: existing, error } = await admin.from("friendships").select("id,requester_id,addressee_id,status")
-      .or(`and(requester_id.eq.${currentProfile.id},addressee_id.eq.${targetId}),and(requester_id.eq.${targetId},addressee_id.eq.${currentProfile.id})`).maybeSingle();
+    const { data: existing, error } = await admin.from("friend_requests")
+      .select("id,requester_id,recipient_id,status")
+      .or(`and(requester_id.eq.${currentProfile.id},recipient_id.eq.${targetId}),and(requester_id.eq.${targetId},recipient_id.eq.${currentProfile.id})`)
+      .in("status", ["pending", "accepted"]).maybeSingle();
     if (error) return json(500, { error: "Could not check this friend relationship." });
     if (existing?.status === "accepted") return json(409, { error: "You are already friends." });
-    if (existing?.status === "pending" && existing.addressee_id === currentProfile.id) {
-      const { data: accepted, error: ae } = await admin.from("friendships").update({ status: "accepted", updated_at: new Date().toISOString() }).eq("id", existing.id).eq("addressee_id", currentProfile.id).select("id").single();
-      if (ae || !accepted) return json(500, { error: "Could not accept the incoming request." });
+    if (existing?.status === "pending" && existing.recipient_id === currentProfile.id) {
+      const { data: accepted, error: acceptError } = await admin.from("friend_requests")
+        .update({ status: "accepted", responded_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+        .eq("id", existing.id).eq("recipient_id", currentProfile.id).eq("status", "pending").select("id").maybeSingle();
+      if (acceptError || !accepted) return json(500, { error: "Could not accept the incoming request." });
       return json(200, { accepted: true });
     }
     if (existing?.status === "pending") return json(409, { error: "A friend request is already pending." });
-    if (existing && (existing.status === "rejected" || existing.status === "cancelled")) {
-      const { data: reopened, error: reopenError } = await admin.from("friendships")
-        .update({ requester_id: currentProfile.id, addressee_id: targetId, status: "pending", updated_at: new Date().toISOString() })
-        .eq("id", existing.id).select("id,status").single();
-      if (reopenError || !reopened) return json(500, { error: "Could not reopen this friend request." });
-      return json(200, { request: reopened, reopened: true });
+    const { data: created, error: createError } = await admin.from("friend_requests")
+      .insert({ requester_id: currentProfile.id, recipient_id: targetId, status: "pending" })
+      .select("id,status").single();
+    if (createError || !created) {
+      console.error("Friend request creation failed", createError?.code ?? "unknown");
+      return json(500, { error: "Could not send the friend request." });
     }
-    const { data: created, error: ce } = await admin.from("friendships").insert({ requester_id: currentProfile.id, addressee_id: targetId, status: "pending" }).select("id,status").single();
-    if (ce || !created) return json(500, { error: "Could not send the friend request." });
     return json(201, { request: created });
   }
+
   if (action === "friend_accept") {
     const requestId = typeof input.request_id === "string" ? input.request_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) return json(400, { error: "A valid request_id is required." });
-    const { data, error } = await admin.from("friendships").update({ status: "accepted", updated_at: new Date().toISOString() }).eq("id", requestId).eq("addressee_id", currentProfile.id).eq("status", "pending").select("id").maybeSingle();
+    const { data, error } = await admin.from("friend_requests")
+      .update({ status: "accepted", responded_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .eq("id", requestId).eq("recipient_id", currentProfile.id).eq("status", "pending").select("id").maybeSingle();
     if (error) return json(500, { error: "Could not accept this request." });
     if (!data) return json(404, { error: "Friend request not found." });
     return json(200, { accepted: true });
   }
+
   if (action === "friend_remove") {
     const friendshipId = typeof input.friendship_id === "string" ? input.friendship_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(friendshipId)) return json(400, { error: "A valid friendship_id is required." });
-    const { data, error } = await admin.from("friendships").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", friendshipId)
-      .or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`).in("status", ["accepted", "pending"]).select("id").maybeSingle();
+    const { data, error } = await admin.from("friend_requests")
+      .update({ status: "cancelled", responded_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .eq("id", friendshipId).or(`requester_id.eq.${currentProfile.id},recipient_id.eq.${currentProfile.id}`)
+      .in("status", ["accepted", "pending"]).select("id").maybeSingle();
     if (error) return json(500, { error: "Could not remove this friend relationship." });
     if (!data) return json(404, { error: "Friend relationship not found." });
     return json(200, { removed: true });
   }
+
   if (action === "chat_create") {
     const targetId = typeof input.profile_id === "string" ? input.profile_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetId)) return json(400, { error: "A valid profile_id is required." });
     if (targetId === currentProfile.id) return json(400, { error: "You cannot start a conversation with yourself." });
-    const { data: friend, error: friendError } = await admin.from("friendships").select("id").eq("status", "accepted")
-      .or(`and(requester_id.eq.${currentProfile.id},addressee_id.eq.${targetId}),and(requester_id.eq.${targetId},addressee_id.eq.${currentProfile.id})`).maybeSingle();
-    if (friendError) return json(500, { error: "Could not verify this friend." });
-    if (!friend) return json(403, { error: "You can message accepted friends only." });
-    const [participantA, participantB] = [currentProfile.id, targetId].sort();
-    const { data: existingConversation, error: existingConversationError } = await admin.from("chat_conversations")
-      .select("id,created_at,updated_at")
-      .eq("participant_a", participantA).eq("participant_b", participantB).maybeSingle();
-    if (existingConversationError) return json(500, { error: "Could not check existing conversations." });
-    if (existingConversation) return json(200, { conversation: existingConversation, existing: true });
+    const { data: target, error: targetError } = await admin.from("profiles").select("id").eq("id", targetId).maybeSingle();
+    if (targetError) return json(500, { error: "Could not verify this member." });
+    if (!target) return json(404, { error: "Member not found." });
+    const { data: blocked, error: blockedError } = await admin.from("blocked_users").select("blocker_id")
+      .or(`and(blocker_id.eq.${currentProfile.id},blocked_id.eq.${targetId}),and(blocker_id.eq.${targetId},blocked_id.eq.${currentProfile.id})`).limit(1);
+    if (blockedError) return json(500, { error: "Could not verify messaging permissions." });
+    if (blocked?.length) return json(403, { error: "You cannot message an account involved in a block relationship." });
 
-    // The unique pair index makes this safe when both users create a chat at once.
-    const { data: conversation, error: createError } = await admin.from("chat_conversations")
-      .insert({ created_by: currentProfile.id, participant_a: participantA, participant_b: participantB })
-      .select("id,created_at,updated_at").single();
-    if (createError || !conversation) {
-      const { data: raced, error: raceError } = await admin.from("chat_conversations")
-        .select("id,created_at,updated_at")
-        .eq("participant_a", participantA).eq("participant_b", participantB).maybeSingle();
-      if (!raceError && raced) return json(200, { conversation: raced, existing: true });
-      return json(500, { error: "Could not create this conversation." });
+    const { data: mine, error: mineError } = await admin.from("conversation_members").select("conversation_id").eq("user_id", currentProfile.id);
+    if (mineError) return json(500, { error: "Could not check existing conversations." });
+    const mineIds = (mine ?? []).map((row) => row.conversation_id);
+    if (mineIds.length) {
+      const { data: theirs, error: theirsError } = await admin.from("conversation_members")
+        .select("conversation_id").eq("user_id", targetId).in("conversation_id", mineIds);
+      if (theirsError) return json(500, { error: "Could not check existing conversations." });
+      const sharedIds = [...new Set((theirs ?? []).map((row) => row.conversation_id))];
+      if (sharedIds.length) {
+        const { data: existing, error: existingError } = await admin.from("conversations")
+          .select("id,kind,title,created_by,created_at").eq("kind", "direct").in("id", sharedIds).limit(1).maybeSingle();
+        if (existingError) return json(500, { error: "Could not check existing conversations." });
+        if (existing) return json(200, { conversation: existing, existing: true });
+      }
     }
-    const { error: participantError } = await admin.from("chat_participants").insert([
-      { conversation_id: conversation.id, user_id: currentProfile.id },
-      { conversation_id: conversation.id, user_id: targetId },
+
+    const { data: conversation, error: createError } = await admin.from("conversations")
+      .insert({ kind: "direct", created_by: currentProfile.id })
+      .select("id,kind,title,created_by,created_at").single();
+    if (createError || !conversation) return json(500, { error: "Could not create this conversation." });
+    const { error: memberError } = await admin.from("conversation_members").insert([
+      { conversation_id: conversation.id, user_id: currentProfile.id, role: "owner" },
+      { conversation_id: conversation.id, user_id: targetId, role: "member" },
     ]);
-    if (participantError) {
-      await admin.from("chat_conversations").delete().eq("id", conversation.id);
-      return json(500, { error: "Could not set up conversation participants." });
+    if (memberError) {
+      await admin.from("conversations").delete().eq("id", conversation.id);
+      console.error("Conversation membership setup failed", memberError.code);
+      return json(500, { error: "Could not finish conversation setup." });
     }
     return json(201, { conversation, existing: false });
   }
 
   if (action === "chat_list") {
-    const { data: memberships, error } = await admin.from("chat_participants").select("conversation_id").eq("user_id", currentProfile.id).limit(100);
+    const { data: memberships, error } = await admin.from("conversation_members")
+      .select("conversation_id,last_read_at").eq("user_id", currentProfile.id).limit(100);
     if (error) return json(500, { error: "Could not load your conversations." });
-    const ids = [...new Set((memberships ?? []).map((m) => m.conversation_id))];
-    const { data: conversations, error: convError } = ids.length ? await admin.from("chat_conversations").select("id,created_at,updated_at").in("id", ids).order("updated_at", { ascending: false }).limit(100) : { data: [], error: null };
-    if (convError) return json(500, { error: "Could not load your conversations." });
+    const ids = [...new Set((memberships ?? []).map((row) => row.conversation_id))];
+    const { data: conversations, error: conversationError } = ids.length
+      ? await admin.from("conversations").select("id,kind,title,created_by,created_at").in("id", ids).order("created_at", { ascending: false }).limit(100)
+      : { data: [], error: null };
+    if (conversationError) return json(500, { error: "Could not load your conversations." });
     const results = [];
-    for (const conv of conversations ?? []) {
-      const { data: members, error: memberError } = await admin.from("chat_participants").select("user_id,last_read_at").eq("conversation_id", conv.id).neq("user_id", currentProfile.id);
+    for (const conversation of conversations ?? []) {
+      const { data: members, error: memberError } = await admin.from("conversation_members")
+        .select("user_id,last_read_at").eq("conversation_id", conversation.id).neq("user_id", currentProfile.id).limit(20);
       if (memberError) return json(500, { error: "Could not load conversation participants." });
       const otherId = members?.[0]?.user_id;
       if (!otherId) continue;
-      const { data: person, error: profileError } = await admin.from("profiles").select("id,username,display_name,avatar_url").eq("id", otherId).maybeSingle();
+      const { data: person, error: profileError } = await admin.from("profiles")
+        .select("id,username,display_name,avatar_url").eq("id", otherId).maybeSingle();
       if (profileError) return json(500, { error: "Could not load conversation profile." });
-      const { data: lastMessage, error: messageError } = await admin.from("chat_messages").select("id,sender_id,body,created_at").eq("conversation_id", conv.id).is("deleted_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      const { data: lastMessage, error: messageError } = await admin.from("messages")
+        .select("id,sender_id,body,created_at,media_type").eq("conversation_id", conversation.id)
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
       if (messageError) return json(500, { error: "Could not load latest message." });
-      results.push({ ...conv, other_profile: person, last_message: lastMessage });
+      results.push({ ...conversation, other_profile: person, last_message: lastMessage });
     }
     return json(200, { conversations: results });
   }
@@ -1009,7 +980,8 @@ Deno.serve(async (req: Request) => {
   if (action === "chat_read" || action === "chat_send") {
     const conversationId = typeof input.conversation_id === "string" ? input.conversation_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)) return json(400, { error: "A valid conversation_id is required." });
-    const { data: membership, error: membershipError } = await admin.from("chat_participants").select("id").eq("conversation_id", conversationId).eq("user_id", currentProfile.id).maybeSingle();
+    const { data: membership, error: membershipError } = await admin.from("conversation_members")
+      .select("conversation_id,user_id").eq("conversation_id", conversationId).eq("user_id", currentProfile.id).maybeSingle();
     if (membershipError) return json(500, { error: "Could not verify conversation access." });
     if (!membership) return json(404, { error: "Conversation not found." });
     if (action === "chat_read") {
@@ -1019,8 +991,8 @@ Deno.serve(async (req: Request) => {
           !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(beforeId))) {
         return json(400, { error: "A valid message pagination cursor is required." });
       }
-      let messageQuery = admin.from("chat_messages").select("id,conversation_id,sender_id,body,created_at,edited_at")
-        .eq("conversation_id", conversationId).is("deleted_at", null);
+      let messageQuery = admin.from("messages").select("id,conversation_id,sender_id,body,created_at,edited_at,media_type,media_path,shared_item")
+        .eq("conversation_id", conversationId);
       if (beforeCreatedAt) {
         const cursorTime = new Date(beforeCreatedAt).toISOString();
         messageQuery = messageQuery.or(`created_at.lt.${cursorTime},and(created_at.eq.${cursorTime},id.lt.${beforeId})`);
@@ -1030,20 +1002,30 @@ Deno.serve(async (req: Request) => {
       if (error) return json(500, { error: "Could not load messages." });
       const messages = (newestFirst ?? []).reverse();
       const oldest = messages[0];
-      const nextBefore = messages.length === 100 && oldest
-        ? { created_at: oldest.created_at, id: oldest.id }
-        : null;
-      const { error: readError } = await admin.from("chat_participants").update({ last_read_at: new Date().toISOString() }).eq("id", membership.id);
+      const nextBefore = messages.length === 100 && oldest ? { created_at: oldest.created_at, id: oldest.id } : null;
+      const { error: readError } = await admin.from("conversation_members")
+        .update({ last_read_at: new Date().toISOString() }).eq("conversation_id", conversationId).eq("user_id", currentProfile.id);
       if (readError) return json(500, { error: "Messages loaded, but read status could not be updated." });
       return json(200, { messages, next_before: nextBefore });
     }
+    const { data: otherMembers, error: otherMembersError } = await admin.from("conversation_members")
+      .select("user_id").eq("conversation_id", conversationId).neq("user_id", currentProfile.id).limit(1);
+    if (otherMembersError) return json(500, { error: "Could not verify conversation participants." });
+    const otherId = otherMembers?.[0]?.user_id;
+    if (!otherId) return json(404, { error: "Conversation participant not found." });
+    const { data: blocked, error: blockedError } = await admin.from("blocked_users").select("blocker_id")
+      .or(`and(blocker_id.eq.${currentProfile.id},blocked_id.eq.${otherId}),and(blocker_id.eq.${otherId},blocked_id.eq.${currentProfile.id})`).limit(1);
+    if (blockedError) return json(500, { error: "Could not verify messaging permissions." });
+    if (blocked?.length) return json(403, { error: "Messaging is unavailable because one account has blocked the other." });
     const body = typeof input.body === "string" ? input.body.trim() : "";
-    if (!body || body.length > 4000) return json(400, { error: "Message must be between 1 and 4000 characters." });
-    const { data: message, error: sendError } = await admin.from("chat_messages").insert({ conversation_id: conversationId, sender_id: currentProfile.id, body })
-      .select("id,conversation_id,sender_id,body,created_at").single();
-    if (sendError || !message) return json(500, { error: "Could not send this message." });
-    const { error: updateError } = await admin.from("chat_conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId);
-    if (updateError) console.error("Conversation timestamp update failed", updateError.code);
+    if (!body || body.length > 10000) return json(400, { error: "Message must be between 1 and 10000 characters." });
+    const { data: message, error: sendError } = await admin.from("messages")
+      .insert({ conversation_id: conversationId, sender_id: currentProfile.id, body })
+      .select("id,conversation_id,sender_id,body,created_at,edited_at").single();
+    if (sendError || !message) {
+      console.error("Message send failed", sendError?.code ?? "unknown");
+      return json(500, { error: "Could not send this message." });
+    }
     return json(201, { message });
   }
 
@@ -1052,8 +1034,8 @@ Deno.serve(async (req: Request) => {
     const limit = typeof input.limit === "number" && Number.isInteger(input.limit) ? input.limit : 100;
     if (limit < 1 || limit > 100) return json(400, { error: "Notification limit must be between 1 and 100." });
     const { data: notifications, error } = await admin.from("notifications")
-      .select("id,user_id,actor_id,notification_type,entity_type,entity_id,title,body,metadata,created_at,read_at")
-      .eq("user_id", currentProfile.id).order("created_at", { ascending: false }).limit(limit);
+      .select("id,recipient_id,actor_id,kind,entity_type,entity_id,body,created_at,read_at")
+      .eq("recipient_id", currentProfile.id).order("created_at", { ascending: false }).limit(limit);
     if (error) {
       console.error("Notification read failed", error.code);
       return json(500, { error: "Could not load notifications." });
@@ -1068,7 +1050,7 @@ Deno.serve(async (req: Request) => {
     }
     const { data: updated, error } = await admin.from("notifications")
       .update({ read_at: new Date().toISOString() })
-      .eq("id", notificationId).eq("user_id", currentProfile.id)
+      .eq("id", notificationId).eq("recipient_id", currentProfile.id)
       .select("id").maybeSingle();
     if (error) {
       console.error("Notification mark-read failed", error.code);
@@ -1081,7 +1063,7 @@ Deno.serve(async (req: Request) => {
   if (action === "notifications_mark_all_read") {
     const { data: updated, error } = await admin.from("notifications")
       .update({ read_at: new Date().toISOString() })
-      .eq("user_id", currentProfile.id).is("read_at", null).select("id");
+      .eq("recipient_id", currentProfile.id).is("read_at", null).select("id");
     if (error) {
       console.error("Notification mark-all-read failed", error.code);
       return json(500, { error: "Could not mark notifications as read." });
