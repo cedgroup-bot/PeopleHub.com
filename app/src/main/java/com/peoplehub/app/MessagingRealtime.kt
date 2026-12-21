@@ -77,6 +77,7 @@ object MessagingRealtime {
     fun subscribe(
         conversationId: String,
         scope: CoroutineScope,
+        onError: (String) -> Unit = {},
         onMessage: (JSONObject) -> Unit,
     ): Job {
         require(conversationId.matches(Regex("^[0-9a-fA-F-]{36}$"))) { "A valid conversation ID is required." }
@@ -112,6 +113,8 @@ object MessagingRealtime {
                 awaitCancellation()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main) { onError(error.message ?: "Messenger Realtime connection failed.") }
             } finally {
                 refreshJob?.cancelAndJoin()
                 collector?.cancelAndJoin()
