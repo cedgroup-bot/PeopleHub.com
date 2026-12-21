@@ -4,6 +4,7 @@ import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuth
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.postgresChangeFlow
+import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -103,8 +104,9 @@ object CallSignalingRealtime {
             var channel: io.github.jan.supabase.realtime.RealtimeChannel? = null
             try {
                 client.realtime.setAuth(withContext(Dispatchers.IO) { RealtimeTokenRepository.fetch() })
-                channel = client.realtime.channel(topic)
-                val changes = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                val activeChannel = client.realtime.channel(topic)
+                channel = activeChannel
+                val changes = activeChannel.postgresChangeFlow<PostgresAction>(schema = "public") {
                     table = tableName
                     filter(filterColumn, FilterOperator.EQ, filterValue)
                 }
@@ -119,7 +121,7 @@ object CallSignalingRealtime {
                         withContext(Dispatchers.Main) { callback(json) }
                     }
                 }
-                channel.subscribe(blockUntilSubscribed = true)
+                activeChannel.subscribe(blockUntilSubscribed = true)
                 renewer = launch {
                     while (isActive) {
                         delay(5 * 60 * 1000L)
