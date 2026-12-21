@@ -21,13 +21,13 @@ import java.net.URL
 
 /** Authenticated HTTP facade for creating calls and persisting signaling messages. */
 object CallSignalingRepository {
-    private fun request(payload: JSONObject): JSONObject {
+    private fun request(payload: JSONObject, functionName: String = "firebase-call-signaling"): JSONObject {
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to use calls.")
         if (!user.isEmailVerified) throw IllegalStateException("Verify your email to use calls.")
         val token = Tasks.await(user.getIdToken(false)).token
             ?: throw IllegalStateException("Firebase did not provide an ID token.")
-        val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/functions/v1/firebase-call-signaling"
+        val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/functions/v1/" + functionName
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15000
@@ -65,6 +65,10 @@ object CallSignalingRepository {
         return request(JSONObject().put("action", "call_signal").put("call_id", callId)
             .put("signal_type", type).put("payload", payload))
             .optJSONObject("signal") ?: throw IllegalStateException("Call service returned no signal.")
+    }
+
+    fun turnCredentials(callId: String): JSONObject {
+        return request(JSONObject().put("call_id", callId), "messenger-turn-credentials")
     }
 
     fun accept(callId: String) = request(JSONObject().put("action", "call_accept").put("call_id", callId))
