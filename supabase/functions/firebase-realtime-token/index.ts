@@ -113,7 +113,7 @@ export async function issueRealtimeToken(
 export async function handleRequest(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply(405, { error: "POST required" });
-  const match = /^Bearer\\s+(\\S+)$/i.exec(req.headers.get("Authorization") || "");
+  const match = /^Bearer\s+(\S+)$/i.exec(req.headers.get("Authorization") || "");
   if (!match) return reply(401, { error: "Firebase sign-in is required." });
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
