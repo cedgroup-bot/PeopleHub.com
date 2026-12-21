@@ -21,7 +21,13 @@ import java.net.URL
 
 /** Requests a short-lived, least-privilege Supabase JWT using the Firebase session. */
 internal object RealtimeTokenRepository {
+    private var cachedToken: String? = null
+    private var cachedExpirySeconds: Long = 0L
+
+    @Synchronized
     fun fetch(): String {
+        val now = System.currentTimeMillis() / 1000L
+        cachedToken?.takeIf { cachedExpirySeconds > now + 5 * 60 }?.let { return it }
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to connect Messenger.")
         if (!user.isEmailVerified) throw IllegalStateException("Verify your email to connect Messenger.")
@@ -48,8 +54,14 @@ internal object RealtimeTokenRepository {
                 val detail = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
                 throw IllegalStateException(detail.ifBlank { "Realtime authorization failed ($status)." })
             }
-            return JSONObject(body).optString("access_token").takeIf { it.isNotBlank() }
+            val response = JSONObject(body)
+            val token = response.optString("access_token").takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Realtime authorization returned no access token.")
+            val expiry = response.optLong("expires_at", 0L)
+            if (expiry <= now) throw IllegalStateException("Realtime authorization returned an expired token.")
+            cachedToken = token
+            cachedExpirySeconds = expiry
+            return token
         } finally {
             connection.disconnect()
         }
