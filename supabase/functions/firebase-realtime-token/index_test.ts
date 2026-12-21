@@ -7,7 +7,7 @@ const firebaseUid = "firebase-test-user";
 const issuer = "https://ijhrjrmqmqlwqnwwfoqp.supabase.co/auth/v1";
 
 async function makeSigningJwk() {
-  const { privateKey, publicKey } = await generateKeyPair("ES256");
+  const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
   const privateJwk = await exportJWK(privateKey);
   const publicJwk = await exportJWK(publicKey);
   Object.assign(privateJwk, { alg: "ES256", kid: "facehub-realtime-test-key", key_ops: ["sign"] });
