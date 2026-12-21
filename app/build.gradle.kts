@@ -16,8 +16,8 @@ android {
         // Increment versionCode for every installable production update.
         versionCode = 50
         versionName = "1.0.29"
-        buildConfigField("String", "SUPABASE_URL", "\"https://wzhfgroslejvwlyqhkxj.supabase.co\"")
-        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_KRCvDwVXr1p6qD1ASuUzDg_CCvBAVdH\"")
+        buildConfigField("String", "SUPABASE_URL", "\"https://ijhrjrmqmqlwqnwwfoqp.supabase.co\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_EiSb5gYLscDFGP56eXsN2Q_h5wJDF5h\"")
     }
 
     // Work around an upstream AndroidX Lifecycle Lint detector crash with
