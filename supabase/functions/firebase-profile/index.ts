@@ -391,6 +391,7 @@ Deno.serve(async (req: Request) => {
     const destination = validatePostDestination(input);
     if (!destination.ok) return json(400, { error: destination.error });
     const { destinationType, destinationId } = destination;
+    if (destinationType !== "profile") return json(501, { error: "Page and Group publishing are not supported by the profile-posts table." });
     const insert: Record<string, unknown> = { author_id: currentProfile.id, body, visibility };
     const mediaValidation = validatePostMediaPaths(input.media_paths, uid);
     if (!mediaValidation.ok) return json(400, { error: mediaValidation.error });
@@ -449,56 +450,24 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  if (action === "page_feed_read" || action === "group_feed_read") {
-    const isPage = action === "page_feed_read";
-    let isPrivateGroup = false;
-    const id = typeof input.destination_id === "string" ? input.destination_id : "";
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
-      return json(400, { error: "A valid destination_id is required." });
+  if (action === "page_feed_read") {
+    const pageId = typeof input.destination_id === "string" ? input.destination_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pageId)) {
+      return json(400, { error: "A valid Page ID is required." });
     }
-    if (isPage) {
-      const { data: page, error: pageError } = await admin.from("pages").select("id").eq("id", id).maybeSingle();
-      if (pageError) return json(500, { error: "Could not load this Page." });
-      if (!page) return json(404, { error: "Page not found." });
-    } else {
-      const { data: group, error: groupError } = await admin.from("groups").select("id,privacy").eq("id", id).maybeSingle();
-      if (groupError) return json(500, { error: "Could not load this Group." });
-      if (!group) return json(404, { error: "Group not found." });
-      if (group.privacy === "private") {
-        isPrivateGroup = true;
-        const { data: membership, error } = await admin.from("group_members").select("id")
-          .eq("group_id", id).eq("user_id", currentProfile.id).eq("status", "active").maybeSingle();
-        if (error) return json(500, { error: "Could not verify Group membership." });
-        if (!membership) return json(403, { error: "Join this private Group to view its posts." });
-      }
-    }
-    const column = isPage ? "page_id" : "group_id";
-    const { data: posts, error } = await admin.from("posts").select(POST_FIELDS)
-      .eq(column, id).order("created_at", { ascending: false }).limit(50);
-    if (error) return json(500, { error: "Could not load this destination feed." });
-
-    // Public destination feeds still respect each post author's audience.
-    // Private Group members can see posts shared inside their private Group.
-    let visiblePosts = posts ?? [];
-    if (isPage || !isPrivateGroup) {
-      const filtered: typeof visiblePosts = [];
-      for (const post of visiblePosts) {
-        try {
-          if (await canViewPost(admin, post, currentProfile.id)) filtered.push(post);
-        } catch (accessError) {
-          console.error("Destination post visibility check failed", accessError);
-          return json(500, { error: "Could not verify destination post visibility." });
-        }
-      }
-      visiblePosts = filtered;
-    }
+    const { data: page, error: pageError } = await admin.from("pages").select("id").eq("id", pageId).maybeSingle();
+    if (pageError) return json(500, { error: "Could not load this Page." });
+    if (!page) return json(404, { error: "Page not found." });
+    const { data: posts, error } = await admin.from("page_posts")
+      .select("id,page_id,author_id,body,created_at,media_path,media_type,pinned")
+      .eq("page_id", pageId).order("created_at", { ascending: false }).limit(50);
+    if (error) return json(500, { error: "Could not load this Page feed." });
     try {
-      const enrichedPosts = await attachPostAuthors(admin, visiblePosts as Array<Record<string, unknown>>);
-      const withMedia = await attachPostMedia(admin, enrichedPosts);
-      return json(200, { posts: withMedia });
+      const enriched = await attachPostAuthors(admin, (posts ?? []).map((post) => ({ ...post, visibility: "public" })));
+      return json(200, { posts: enriched.map((post) => ({ ...post, media: post.media_path ? [{ storage_path: post.media_path, media_type: post.media_type }] : [] })) });
     } catch (authorError) {
-      console.error("Destination post author lookup failed", authorError);
-      return json(500, { error: "Could not load post authors." });
+      console.error("Page post author lookup failed", authorError);
+      return json(500, { error: "Could not load Page post authors." });
     }
   }
 
@@ -657,34 +626,15 @@ Deno.serve(async (req: Request) => {
       return json(400, { error: "A valid post_id is required." });
     }
     const { data: post, error: postError } = await admin.from("posts")
-      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+      .select("id,author_id,visibility").eq("id", postId).maybeSingle();
     if (postError) return json(500, { error: "Could not load the post." });
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
     catch (accessError) { console.error("Repost access check failed", accessError); return json(500, { error: "Could not verify repost access." }); }
     if (!post || !allowed) return json(404, { error: "Post not found." });
     if (post.author_id === currentProfile.id) return json(400, { error: "You cannot repost your own post." });
-    const destinationType = input.destination_type === "page" || input.destination_type === "group" ? input.destination_type : "profile";
-    if (destinationType !== "profile") {
-      const destinationId = typeof input.destination_id === "string" ? input.destination_id : "";
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) return json(400, { error: "A valid destination_id is required." });
-      let permitted = false;
-      if (destinationType === "page") {
-        const { data: membership, error: memberError } = await admin.from("page_members").select("role")
-          .eq("page_id", destinationId).eq("user_id", currentProfile.id).in("role", ["owner", "admin", "editor"]).maybeSingle();
-        if (memberError) return json(500, { error: "Could not verify Page permissions." });
-        permitted = !!membership;
-      } else {
-        const { data: membership, error: memberError } = await admin.from("group_members").select("role")
-          .eq("group_id", destinationId).eq("user_id", currentProfile.id).eq("status", "active")
-          .in("role", ["owner", "admin", "moderator"]).maybeSingle();
-        if (memberError) return json(500, { error: "Could not verify Group permissions." });
-        permitted = !!membership;
-      }
-      if (!permitted) return json(403, { error: "You need Page editor/admin access or Group moderator/admin access to repost there." });
-      const destination = destinationType === "page" ? { page_id: destinationId, group_id: null } : { page_id: null, group_id: destinationId };
-      const destinationColumn = destinationType === "page" ? "page_id" : "group_id";
-      const { data: existing, error: existingError } = await admin.from("post_reposts").select("id")
+    if (input.destination_type && input.destination_type !== "profile") return json(501, { error: "Only profile reposts are supported by the official repost table." });
+    const { data: existing, error: existingError } = await admin.from("post_reposts").select("id")
         .eq("post_id", postId).eq("destination_type", destinationType).eq(destinationColumn, destinationId).maybeSingle();
       if (existingError) return json(500, { error: "Could not check the existing repost." });
       if (existing) return json(200, { reposted: false, already_reposted: true });
@@ -714,7 +664,7 @@ Deno.serve(async (req: Request) => {
       return json(400, { error: "A valid post_id is required." });
     }
     const { data: post, error: postError } = await admin.from("posts")
-      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+      .select("id,author_id,visibility").eq("id", postId).maybeSingle();
     if (postError) return json(500, { error: "Could not load the post." });
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
@@ -763,7 +713,7 @@ Deno.serve(async (req: Request) => {
       return json(400, { error: "A valid post_id is required." });
     }
     const { data: post, error: postError } = await admin.from("posts")
-      .select("id,author_id,visibility,deleted_at").eq("id", postId).maybeSingle();
+      .select("id,author_id,visibility").eq("id", postId).maybeSingle();
     if (postError) return json(500, { error: "Could not load the post." });
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
