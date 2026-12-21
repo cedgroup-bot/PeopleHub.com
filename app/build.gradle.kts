@@ -10,10 +10,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        applicationId = "com.facehub.app"
         // Firebase Authentication 24.0.1 supports Android API 23 (Android 6.0).
         minSdk = 23
         targetSdk = 35
-        // Increment versionCode for every installable production update.
+        // FACEHUB: increment versionCode for every installable production update.
         versionCode = 50
         versionName = "1.0.29"
         buildConfigField("String", "SUPABASE_URL", "\"https://ijhrjrmqmqlwqnwwfoqp.supabase.co\"")

@@ -28,7 +28,7 @@ async function run(){
  if(mode!=="verifyEmail"||!code||!apiKey){fail("This link is incomplete or is not an email-verification link.");return;}
  status.textContent="Verifying your email securely…";
  try{
-  const app=initializeApp({apiKey,authDomain:"peoplehub-bdc03.firebaseapp.com",projectId:"peoplehub-bdc03"});
+  const app=initializeApp({apiKey,authDomain:"facehub-f81c3.firebaseapp.com",projectId:"facehub-f81c3"});
   await applyActionCode(getAuth(app),code);
   heading.textContent="Email verified!";
   description.textContent="Your PeopleHub email address is now confirmed. Return to the PeopleHub app and log in.";

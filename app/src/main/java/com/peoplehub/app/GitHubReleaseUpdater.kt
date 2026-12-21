@@ -66,7 +66,7 @@ object GitHubReleaseUpdater {
                     readTimeout = 6000
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "PeopleHub-Android-Updater")
+                    setRequestProperty("User-Agent", "FaceHUB-Android-Updater")
                     setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
                 if (connection.responseCode != HttpURLConnection.HTTP_OK) {
@@ -104,7 +104,7 @@ object GitHubReleaseUpdater {
                 }.filter { it.first.toLong() > installed }
                     .maxByOrNull { it.first }
                 if (eligible == null) {
-                    if (force) showCheckMessage(context, "You're using the latest version of PeopleHub.")
+                    if (force) showCheckMessage(context, "You're using the latest version of FaceHUB.")
                     return@Thread
                 }
 
@@ -145,12 +145,12 @@ object GitHubReleaseUpdater {
 
     private fun showUpdate(activity: Activity, code: Int, title: String, notes: String, mandatory: Boolean, url: String, sha256: String) {
         val message = buildString {
-            append("A new PeopleHub version is available: ").append(title)
+            append("A new FaceHUB version is available: ").append(title)
             if (notes.isNotBlank()) append("\n\n").append(notes)
             append("\n\nYour account and posts stay safe and are not removed by this update.")
         }
         val builder = AlertDialog.Builder(activity)
-            .setTitle(if (mandatory) "Required PeopleHub update" else "Update PeopleHub")
+            .setTitle(if (mandatory) "Required FaceHUB update" else "Update FaceHUB")
             .setMessage(message)
             .setPositiveButton("Update now") { _, _ -> download(activity, url, sha256) }
         if (mandatory) builder.setCancelable(false)
@@ -168,8 +168,8 @@ object GitHubReleaseUpdater {
         try {
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val request = DownloadManager.Request(Uri.parse(apkUrl))
-                .setTitle("PeopleHub update")
-                .setDescription("Downloading the latest PeopleHub APK")
+                .setTitle("FaceHUB update")
+                .setDescription("Downloading the latest FaceHUB APK")
                 .setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, APK_ASSET)
@@ -183,7 +183,7 @@ object GitHubReleaseUpdater {
             registerCompletionReceiver(context, manager, id)
             showDownloadProgress(context, manager, id)
         } catch (_: Exception) {
-            showError(context, "PeopleHub could not start the download. Please try again.")
+            showError(context, "FaceHUB could not start the download. Please try again.")
         }
     }
 
@@ -200,7 +200,7 @@ object GitHubReleaseUpdater {
         }
         layout.addView(status, ViewGroup.LayoutParams(-1, -2))
         layout.addView(progress, LinearLayout.LayoutParams(-1, 24).apply { topMargin = 18 })
-        val dialog = AlertDialog.Builder(activity).setTitle("Downloading PeopleHub")
+        val dialog = AlertDialog.Builder(activity).setTitle("Downloading FaceHUB")
             .setView(layout).setCancelable(false)
             .setNegativeButton("Continue in background", null).create()
         dialog.show()
@@ -294,7 +294,7 @@ object GitHubReleaseUpdater {
         }
         if (expectedSha256.isNullOrBlank()) {
             manager.remove(id)
-            showError(context, "PeopleHub couldn't verify this update's integrity. Please try again later.")
+            showError(context, "FaceHUB couldn't verify this update's integrity. Please try again later.")
             return
         }
         try {
@@ -316,7 +316,7 @@ object GitHubReleaseUpdater {
             install(context, uri)
         } catch (_: Exception) {
             manager.remove(id)
-            showError(context, "PeopleHub couldn't verify the downloaded update. Please try again.")
+            showError(context, "FaceHUB couldn't verify the downloaded update. Please try again.")
         }
     }
 
@@ -342,7 +342,7 @@ object GitHubReleaseUpdater {
         activity.runOnUiThread {
             if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
             AlertDialog.Builder(activity)
-                .setTitle("Finish PeopleHub update")
+                .setTitle("Finish FaceHUB update")
                 .setMessage("A verified update is already downloaded. Retry installation without downloading the APK again?")
                 .setPositiveButton("Retry install") { _, _ -> install(activity, uri) }
                 .setNegativeButton("Not now", null)
@@ -352,7 +352,7 @@ object GitHubReleaseUpdater {
 
     /**
      * Stage the verified APK in Android's PackageInstaller session.
-     * Android owns the final approval/install UI; PeopleHub never attempts to bypass it.
+     * Android owns the final approval/install UI; FaceHUB never attempts to bypass it.
      */
     private fun install(context: Context, uri: Uri) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -363,7 +363,7 @@ object GitHubReleaseUpdater {
                 .putBoolean(KEY_INSTALL_SESSION_PENDING, false)
                 .apply()
             AlertDialog.Builder(context).setTitle("Allow APK installation")
-                .setMessage("Allow PeopleHub to install its update. Android may still ask you to confirm the installation.")
+                .setMessage("Allow FaceHUB to install its update. Android may still ask you to confirm the installation.")
                 .setPositiveButton("Open settings") { _, _ ->
                     context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                         data = Uri.parse("package:" + context.packageName)
@@ -419,7 +419,7 @@ object GitHubReleaseUpdater {
             createdSessionId?.let { sessionId ->
                 try { context.packageManager.packageInstaller.abandonSession(sessionId) } catch (_: Exception) {}
             }
-            android.util.Log.e("PeopleHubUpdater", "PackageInstaller staging/commit failed", error)
+            android.util.Log.e("FaceHUBUpdater", "PackageInstaller staging/commit failed", error)
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_PENDING_INSTALL_URI, uri.toString())
                 .putBoolean(KEY_WAITING_FOR_INSTALL_PERMISSION, false)
@@ -433,7 +433,7 @@ object GitHubReleaseUpdater {
         val activity = context as? Activity ?: return
         activity.runOnUiThread {
             if (!activity.isFinishing && !activity.isDestroyed) {
-                AlertDialog.Builder(activity).setTitle("PeopleHub update")
+                AlertDialog.Builder(activity).setTitle("FaceHUB update")
                     .setMessage(message).setPositiveButton("OK", null).show()
             }
         }

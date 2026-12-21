@@ -50,4 +50,4 @@ jobs:
           grep -q 'applyActionCode' web/auth-action.html
 
       - name: Deploy Firebase Hosting
-        run: firebase deploy --only hosting --project peoplehub-bdc03 --non-interactive
+        run: firebase deploy --only hosting --project facehub-f81c3 --non-interactive

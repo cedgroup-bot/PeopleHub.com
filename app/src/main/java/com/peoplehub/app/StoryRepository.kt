@@ -12,7 +12,7 @@ object StoryRepository {
 
     fun publish(body: String, visibility: String = "friends"): JSONObject {
         val result = ProfileRepository.gateway("story_create", JSONObject().put("body", body).put("visibility", visibility))
-        return result.optJSONObject("story") ?: throw IllegalStateException("PeopleHub did not return your Story.")
+        return result.optJSONObject("story") ?: throw IllegalStateException("FaceHUB did not return your Story.")
     }
 
     fun delete(storyId: String) {

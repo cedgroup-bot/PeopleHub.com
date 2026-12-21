@@ -52,7 +52,7 @@ class AuthActivity : Activity() {
         }
         scroll.addView(content)
         content.addView(TextView(this).apply {
-            text = "PeopleHub"
+            text = "FaceHUB"
             textSize = 34f
             setTextColor(blue)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -118,7 +118,7 @@ class AuthActivity : Activity() {
         setContentView(scroll)
         val profileSetupError = intent.getStringExtra("profile_setup_error")
         if (!profileSetupError.isNullOrBlank()) {
-            message.text = "Your Firebase account is signed in, but PeopleHub could not finish profile setup: $profileSetupError"
+            message.text = "Your Firebase account is signed in, but FaceHUB could not finish profile setup: $profileSetupError"
         }
         if (FirebaseAuthSession.hasUnverifiedSession()) {
             message.text = "Your email is not verified yet. Open the verification link, then log in again."
@@ -135,7 +135,7 @@ class AuthActivity : Activity() {
                     } else {
                         submit.isEnabled = true
                         submit.text = "Log in"
-                        message.text = "Your account is signed in, but PeopleHub profile setup failed: " +
+                        message.text = "Your account is signed in, but FaceHUB profile setup failed: " +
                             (profileResult.exceptionOrNull()?.message ?: "Please log in again to retry.")
                     }
                 }
@@ -194,7 +194,7 @@ class AuthActivity : Activity() {
                 } else {
                     FirebaseAuthSession.signIn(this, address, secret)
                 }
-                // Resolve the verified Firebase identity to a PeopleHub profile before entry.
+                // Resolve the verified Firebase identity to a FaceHUB profile before entry.
                 val profileError = if (!isSignUp && result.has("user")) {
                     try {
                         ProfileRepository.ensureCurrentProfile()
@@ -211,9 +211,9 @@ class AuthActivity : Activity() {
                         // Do not perform a second network refresh before opening the app.
                         if (profileError != null) {
                             // Do not enter the app until the verified Firebase identity
-                            // is linked to a PeopleHub profile. Retrying login safely
+                            // is linked to a FaceHUB profile. Retrying login safely
                             // repeats the idempotent profile_get operation.
-                            message.text = "Your account is authenticated, but PeopleHub profile setup failed: $profileError Please try logging in again."
+                            message.text = "Your account is authenticated, but FaceHUB profile setup failed: $profileError Please try logging in again."
                             return@runOnUiThread
                         }
                         openApp()

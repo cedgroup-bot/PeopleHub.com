@@ -99,9 +99,9 @@ class MainActivity : Activity() {
         }
 
         // MainActivity is the launcher, so enforce profile resolution here too.
-        // Never expose social screens for a Firebase identity without a PeopleHub profile.
+        // Never expose social screens for a Firebase identity without a FaceHUB profile.
         setContentView(TextView(this).apply {
-            text = "Restoring your PeopleHub session…"
+            text = "Restoring your FaceHUB session…"
             textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(ink)
@@ -188,7 +188,7 @@ class MainActivity : Activity() {
         setPadding(dp(16), 0, dp(8), 0)
         setBackgroundColor(Color.WHITE)
         elevation = dp(1).toFloat()
-        addView(label("PeopleHub", 25, teal, true).apply {
+        addView(label("FaceHUB", 25, teal, true).apply {
             letterSpacing = -0.035f
             includeFontPadding = false
         }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -318,7 +318,7 @@ class MainActivity : Activity() {
             "Page feed", "Group feed" -> communityDetailScreen()
             "Story detail" -> {
                 val story = activeStory
-                heading(story?.optJSONObject("author")?.optString("display_name") ?: "PeopleHub Story", "Text Story · expires 24 hours after publishing")
+                heading(story?.optJSONObject("author")?.optString("display_name") ?: "FaceHUB Story", "Text Story · expires 24 hours after publishing")
                 if (story == null) section(label("This Story is no longer available.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
                 else {
                     section(label(story.optString("body"), 18, ink).apply { setPadding(dp(18), dp(22), dp(18), dp(22)) }, Color.WHITE, 8)
@@ -327,7 +327,7 @@ class MainActivity : Activity() {
                 section(actionButton("Back to Feed") { open("Feed") }, Color.WHITE, 1)
             }
             "Shared post" -> {
-                heading("Shared post", "A post shared from PeopleHub.")
+                heading("Shared post", "A post shared from FaceHUB.")
                 activePost?.let { postCard(it) } ?: section(label("Loading shared post…", 14, muted).apply {
                     setPadding(dp(16), dp(20), dp(16), dp(20))
                 }, Color.WHITE, 8)
@@ -354,7 +354,7 @@ class MainActivity : Activity() {
     }
 
     private fun feed() {
-        heading("Feed", "Your latest updates from friends and the PeopleHub community.")
+        heading("Feed", "Your latest updates from friends and the FaceHUB community.")
         val composer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); setBackgroundColor(Color.WHITE) }
         composer.addView(circle(48), LinearLayout.LayoutParams(dp(48), dp(48)))
         val prompt = label("What's on your mind?", 16, muted)
@@ -431,7 +431,7 @@ class MainActivity : Activity() {
         val uniqueAuthors = storiesCache.mapNotNull { story -> story.optJSONObject("author")?.let { author -> author.optString("id") to author } }
             .distinctBy { it.first }
         uniqueAuthors.forEach { (_, author) ->
-            val name = author.optString("display_name").ifBlank { author.optString("username").ifBlank { "PeopleHub member" } }
+            val name = author.optString("display_name").ifBlank { author.optString("username").ifBlank { "FaceHUB member" } }
             val story = storiesCache.firstOrNull { it.optJSONObject("author")?.optString("id") == author.optString("id") }
             tiles.addView(storyTile(name, false, story), LinearLayout.LayoutParams(dp(104), dp(154)).apply { rightMargin = dp(9) })
         }
@@ -529,7 +529,7 @@ class MainActivity : Activity() {
         val authorId = post.optString("author_id")
         val authorName = authorProfile?.optString("display_name")?.takeIf { it.isNotBlank() }
             ?: if (authorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" }
-            else "PeopleHub member"
+            else "FaceHUB member"
         val authorUsername = authorProfile?.optString("username")?.takeIf { it.isNotBlank() }?.let { "@$it" }
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
         names.addView(label(if (post.optBoolean("shared_by_you")) "Reposted by you · $authorName" else authorName, 15, ink, true))
@@ -630,7 +630,7 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Opens Android's native Sharesheet. Share only the post text until PeopleHub
+     * Opens Android's native Sharesheet. Share only the post text until FaceHUB
      * has a canonical public post URL; never fabricate a deep link.
      */
     private fun sharePost(post: JSONObject) {
@@ -647,8 +647,8 @@ class MainActivity : Activity() {
         val postLink = Uri.Builder().scheme("peoplehub").authority("post").appendPath(postId).build().toString()
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "A post on PeopleHub")
-            putExtra(Intent.EXTRA_TEXT, "$body\n\nOpen in PeopleHub: $postLink")
+            putExtra(Intent.EXTRA_SUBJECT, "A post on FaceHUB")
+            putExtra(Intent.EXTRA_TEXT, "$body\n\nOpen in FaceHUB: $postLink")
         }
         startActivity(Intent.createChooser(shareIntent, "Share post"))
     }
@@ -752,7 +752,7 @@ class MainActivity : Activity() {
     private fun friendRow(person: JSONObject, action: String, onAction: () -> Unit) {
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); setBackgroundColor(Color.WHITE) }
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
-        details.addView(label(person.optString("display_name", "PeopleHub member"), 15, ink, true))
+        details.addView(label(person.optString("display_name", "FaceHUB member"), 15, ink, true))
         person.optString("username").takeIf { it.isNotBlank() }?.let { details.addView(label("@" + it, 12, muted)) }
         details.addView(smallButton(action).apply { setOnClickListener { onAction() } }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(5) })
         row.addView(circle(54), LinearLayout.LayoutParams(dp(54), dp(54)))
@@ -761,7 +761,7 @@ class MainActivity : Activity() {
     }
 
     private fun channels() {
-        heading("Channels", "Upload, browse and play videos from PeopleHub members.")
+        heading("Channels", "Upload, browse and play videos from FaceHUB members.")
         section(actionButton("Upload video (max 50 MB)") {
             val pick = Intent(Intent.ACTION_GET_CONTENT).apply { type = "video/*"; addCategory(Intent.CATEGORY_OPENABLE) }
             startActivityForResult(Intent.createChooser(pick, "Choose a video"), 7201)
@@ -776,7 +776,7 @@ class MainActivity : Activity() {
             channelVideos.isEmpty() -> section(label("No videos yet. Upload the first video to this Channel.", 14, muted).apply { setPadding(dp(16), dp(20), dp(16), dp(20)) }, Color.WHITE, 8)
             else -> channelVideos.forEach { video ->
                 val id = video.optString("id")
-                val title = video.optString("title").ifBlank { "PeopleHub video" }
+                val title = video.optString("title").ifBlank { "FaceHUB video" }
                 val description = video.optString("description")
                 val owner = video.optString("owner_firebase_uid")
                 val mine = owner == com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
@@ -920,7 +920,7 @@ class MainActivity : Activity() {
         val avatarUrl = signedProfile.optString("avatar_url")
         if (avatarUrl.startsWith("https://")) details.addView(postMediaImage(avatarUrl), LinearLayout.LayoutParams(dp(90), dp(90)))
         else details.addView(circle(90), LinearLayout.LayoutParams(dp(90), dp(90)))
-        val displayName = signedProfile.optString("display_name").ifBlank { "PeopleHub member" }
+        val displayName = signedProfile.optString("display_name").ifBlank { "FaceHUB member" }
         val username = signedProfile.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Set your username"
         val bio = signedProfile.optString("bio").ifBlank { "Add a short bio" }
         details.addView(label(displayName, 23, ink, true).apply { setPadding(0, dp(12), 0, dp(4)) })
@@ -1052,7 +1052,7 @@ class MainActivity : Activity() {
     private fun communityScreen(title: String) {
         val isPages = title == "Pages"
         val key = if (isPages) "Pages" else "Groups"
-        heading(key, if (isPages) "Create and manage your PeopleHub Pages." else "Create and manage your PeopleHub Groups.")
+        heading(key, if (isPages) "Create and manage your FaceHUB Pages." else "Create and manage your FaceHUB Groups.")
         section(actionButton(if (isPages) "Create a Page" else "Create a Group") {
             open(if (isPages) "Create page" else "Create group")
         }, Color.WHITE, 8)
@@ -1104,7 +1104,7 @@ class MainActivity : Activity() {
             else -> cached.forEach { membership ->
                 val item = membership.optJSONObject(if (isPages) "page" else "group") ?: membership
                 val name = item.optString("name", if (isPages) "Page" else "Group")
-                val description = item.optString("description").ifBlank { if (isPages) "PeopleHub Page" else item.optString("privacy", "public").replaceFirstChar { it.uppercase() } + " Group" }
+                val description = item.optString("description").ifBlank { if (isPages) "FaceHUB Page" else item.optString("privacy", "public").replaceFirstChar { it.uppercase() } + " Group" }
                 infoRow(name, description) {
                     activeCommunity = item
                     activeCommunityType = if (isPages) "page" else "group"
@@ -1125,7 +1125,7 @@ class MainActivity : Activity() {
         val name = community.optString("name", if (isPage) "Page" else "Group")
         val id = community.optString("id")
         val key = type + ":" + id
-        heading(name, community.optString("description").ifBlank { if (isPage) "PeopleHub Page feed" else "PeopleHub Group feed" })
+        heading(name, community.optString("description").ifBlank { if (isPage) "FaceHUB Page feed" else "FaceHUB Group feed" })
         section(actionButton("Write a post as " + name) { open("Create post") }, Color.WHITE, 8)
         section(actionButton("Refresh feed") {
             communityFeedCache.remove(key)
@@ -1165,7 +1165,7 @@ class MainActivity : Activity() {
     private fun createCommunityScreen(title: String) {
         val isPage = title == "Create page"
         val kind = if (isPage) "Page" else "Group"
-        heading("Create a $kind", "Set up a $kind for your PeopleHub community.")
+        heading("Create a $kind", "Set up a $kind for your FaceHUB community.")
         val name = EditText(this).apply {
             hint = "$kind name"
             setSingleLine(true)
@@ -1252,7 +1252,7 @@ class MainActivity : Activity() {
                     if (conversations.isEmpty()) section(label("No conversations yet. Search for a friend above to start one.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 8)
                     conversations.forEach { conversation ->
                         val person = conversation.optJSONObject("other_profile")
-                        val name = person?.optString("display_name")?.takeIf { it.isNotBlank() } ?: "PeopleHub member"
+                        val name = person?.optString("display_name")?.takeIf { it.isNotBlank() } ?: "FaceHUB member"
                         val last = conversation.optJSONObject("last_message")?.optString("body") ?: "Start a conversation"
                         infoRow(name, last) {
                             activeConversationId = conversation.optString("id")
@@ -1498,7 +1498,7 @@ class MainActivity : Activity() {
     }
 
     private fun simpleScreen(title: String) {
-        heading(title, "Open and navigate PeopleHub features.")
+        heading(title, "Open and navigate FaceHUB features.")
         when {
             title == "Search" -> {
                 val field = EditText(this).apply { hint = "Search people, posts and channels"; setSingleLine(true) }
@@ -1680,7 +1680,7 @@ class MainActivity : Activity() {
                             try {
                                 val updated = ProfileRepository.gateway("profile_update", JSONObject()
                                     .put("display_name", name).put("username", username).put("bio", bio))
-                                    .optJSONObject("profile") ?: throw IllegalStateException("PeopleHub did not return your updated profile.")
+                                    .optJSONObject("profile") ?: throw IllegalStateException("FaceHUB did not return your updated profile.")
                                 runOnUiThread {
                                     signedProfile = updated
                                     selected = "Profile"
@@ -1698,7 +1698,7 @@ class MainActivity : Activity() {
                 infoRow("Profile", "Edit your profile information") { open("Profile") }
                 infoRow("Security and privacy", "Review account security") { open("Security and privacy") }
                 infoRow("Notifications", "Notification preferences") { open("Notification settings") }
-                infoRow("About PeopleHub", "Application information") { open("About PeopleHub") }
+                infoRow("About FaceHUB", "Application information") { open("About FaceHUB") }
             }
             title == "Security and privacy" -> {
                 infoRow("Password and sign-in", "Firebase protects your account sign-in") {

@@ -3,7 +3,7 @@ import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/i
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { canDeleteVideo, canReadVideo, prepareUploadContract, publishContract } from "./contract.ts";
 
-const PROJECT = "peoplehub-bdc03";
+const PROJECT = "facehub-f81c3";
 const jwks = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, apikey, content-type", "access-control-allow-methods": "POST, OPTIONS", "content-type": "application/json" };

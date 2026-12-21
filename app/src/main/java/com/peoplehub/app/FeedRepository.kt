@@ -20,7 +20,7 @@ object FeedRepository {
             .put("media_paths", JSONArray(mediaPaths))
         if (!destinationId.isNullOrBlank()) payload.put("destination_id", destinationId)
         return ProfileRepository.gateway("post_create", payload).optJSONObject("post")
-            ?: throw IllegalStateException("PeopleHub did not return the published post.")
+            ?: throw IllegalStateException("FaceHUB did not return the published post.")
     }
 
     fun readDestinationFeed(destinationType: String, destinationId: String): List<JSONObject> {
@@ -46,7 +46,7 @@ object FeedRepository {
 
     fun createComment(postId: String, body: String): JSONObject =
         ProfileRepository.gateway("comment_create", JSONObject().put("post_id", postId).put("body", body)).optJSONObject("comment")
-            ?: throw IllegalStateException("PeopleHub did not return the published comment.")
+            ?: throw IllegalStateException("FaceHUB did not return the published comment.")
 
     fun toggleLike(postId: String): JSONObject =
         ProfileRepository.gateway("reaction_toggle", JSONObject().put("post_id", postId).put("reaction", "like"))

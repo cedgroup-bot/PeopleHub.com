@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "https://deno.land/x/jose@v5.9.6/index.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-const PROJECT = "peoplehub-bdc03";
+const PROJECT = "facehub-f81c3";
 const ISSUER = `https://securetoken.google.com/${PROJECT}`;
 const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const cors = {

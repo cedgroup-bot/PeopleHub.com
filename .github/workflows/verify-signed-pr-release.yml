@@ -74,7 +74,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           "$APKSIGNER" verify --verbose "$APK"
           PACKAGE="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
-          test "$PACKAGE" = "com.peoplehub.app"
+          test "$PACKAGE" = "com.facehub.app"
 
       - name: Compare signer with latest production APK
         env:

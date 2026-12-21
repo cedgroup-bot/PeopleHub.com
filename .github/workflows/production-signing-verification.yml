@@ -100,7 +100,7 @@ jobs:
           test "$BASE_CERT" = "$NEW_CERT" || { echo "::error::Signing certificate mismatch; production release must be blocked."; exit 1; }
           BASE_PACKAGE="$("$AAPT" dump badging "$BASELINE" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
           NEW_PACKAGE="$("$AAPT" dump badging "$CANDIDATE" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
-          test "$BASE_PACKAGE" = "com.peoplehub.app"
+          test "$BASE_PACKAGE" = "com.facehub.app"
           test "$NEW_PACKAGE" = "$BASE_PACKAGE"
           echo "PASS: certificate and package match production v1.0.20."
           echo "Signer SHA-256: $NEW_CERT"

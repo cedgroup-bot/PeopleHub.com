@@ -1,21 +1,21 @@
 {
   "project_info": {
-    "project_number": "888784206267",
-    "project_id": "peoplehub-bdc03",
-    "storage_bucket": "peoplehub-bdc03.firebasestorage.app"
+    "project_number": "680242694837",
+    "project_id": "facehub-f81c3",
+    "storage_bucket": "facehub-f81c3.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:888784206267:android:cd9ad6dc2947d76781ec9e",
+        "mobilesdk_app_id": "1:680242694837:android:bd1557304c98a83045ccfc",
         "android_client_info": {
-          "package_name": "com.peoplehub.app"
+          "package_name": "com.facehub.app"
         }
       },
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyBT4xwElMKBkXFHYeh0bu0AsQcqn06MlBY"
+          "current_key": "AIzaSyB8iTxyiQqqIDAHGHAw5WJX3zOa_mJRt6k"
         }
       ],
       "services": {

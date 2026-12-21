@@ -2,7 +2,7 @@
 
 const admin = require("firebase-admin");
 
-const PROJECT_ID = "peoplehub-bdc03";
+const PROJECT_ID = "facehub-f81c3";
 const PAGE_SIZE = 1000;
 
 admin.initializeApp({ projectId: PROJECT_ID });

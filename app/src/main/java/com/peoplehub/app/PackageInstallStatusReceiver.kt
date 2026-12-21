@@ -47,7 +47,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
                         Log.e(TAG, "Unable to launch installer confirmation for session $sessionId", error)
                         Toast.makeText(
                             context,
-                            "Android's install confirmation could not be opened. Return to PeopleHub and retry.",
+                            "Android's install confirmation could not be opened. Return to FaceHUB and retry.",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -55,7 +55,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
                     Log.e(TAG, "Pending-user-action callback has no confirmation intent; session=$sessionId")
                     Toast.makeText(
                         context,
-                        "Android requires confirmation to finish the PeopleHub update.",
+                        "Android requires confirmation to finish the FaceHUB update.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -67,8 +67,8 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
                     .putBoolean(KEY_INSTALL_SESSION_PENDING, false)
                     .putBoolean(KEY_WAITING_FOR_INSTALL_PERMISSION, false)
                     .apply()
-                Log.i(TAG, "PeopleHub update succeeded for session $sessionId")
-                Toast.makeText(context, "PeopleHub update installed successfully.", Toast.LENGTH_LONG).show()
+                Log.i(TAG, "FaceHUB update succeeded for session $sessionId")
+                Toast.makeText(context, "FaceHUB update installed successfully.", Toast.LENGTH_LONG).show()
             }
 
             PackageInstaller.STATUS_FAILURE_BLOCKED -> {
@@ -83,7 +83,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
                 Log.e(TAG, "Install blocked: session=$sessionId, blocker=$blockingPackage, detail=$detail")
                 Toast.makeText(
                     context,
-                    "Android blocked the PeopleHub installation.$blocker Details: $detail",
+                    "Android blocked the FaceHUB installation.$blocker Details: $detail",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -106,7 +106,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
                 )
                 Toast.makeText(
                     context,
-                    "Android stopped the PeopleHub installation. $detail Check your device's app-install security prompt, then retry.",
+                    "Android stopped the FaceHUB installation. $detail Check your device's app-install security prompt, then retry.",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -122,7 +122,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
                 )
                 Toast.makeText(
                     context,
-                    "PeopleHub update failed (status $status, legacy $legacyStatus): $detail",
+                    "FaceHUB update failed (status $status, legacy $legacyStatus): $detail",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -130,7 +130,7 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private const val TAG = "PeopleHubInstaller"
+        private const val TAG = "FaceHUBInstaller"
         private const val PREFS = "peoplehub_update_prefs"
         private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
         private const val KEY_INSTALL_SESSION_PENDING = "install_session_pending"

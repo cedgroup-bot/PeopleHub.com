@@ -3,7 +3,7 @@ package com.peoplehub.app
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Direct conversations backed by the Firebase-verified PeopleHub gateway. */
+/** Direct conversations backed by the Firebase-verified FaceHUB gateway. */
 object MessagingRepository {
     private fun rows(response: JSONObject, key: String): List<JSONObject> {
         val array = response.optJSONArray(key) ?: JSONArray()
@@ -12,7 +12,7 @@ object MessagingRepository {
     fun conversations(): List<JSONObject> = rows(ProfileRepository.gateway("chat_list"), "conversations")
     fun createConversation(profileId: String): JSONObject =
         ProfileRepository.gateway("chat_create", JSONObject().put("profile_id", profileId))
-            .optJSONObject("conversation") ?: throw IllegalStateException("PeopleHub did not return the conversation.")
+            .optJSONObject("conversation") ?: throw IllegalStateException("FaceHUB did not return the conversation.")
 
     fun messagePage(conversationId: String, beforeCreatedAt: String? = null, beforeId: String? = null): JSONObject {
         val payload = JSONObject().put("conversation_id", conversationId)
@@ -34,5 +34,5 @@ object MessagingRepository {
 
     fun send(conversationId: String, body: String): JSONObject =
         ProfileRepository.gateway("chat_send", JSONObject().put("conversation_id", conversationId).put("body", body))
-            .optJSONObject("message") ?: throw IllegalStateException("PeopleHub did not return the sent message.")
+            .optJSONObject("message") ?: throw IllegalStateException("FaceHUB did not return the sent message.")
 }
