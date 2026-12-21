@@ -10,7 +10,7 @@ import java.net.URL
 import java.util.UUID
 
 /**
- * Firebase-authenticated client for the PeopleHub video-gateway Edge Function.
+ * Firebase-authenticated client for the FaceHUB video-gateway Edge Function.
  * Firebase ID tokens are sent per request; privileged Supabase credentials remain server-side.
  */
 object VideoRepository {
@@ -19,7 +19,7 @@ object VideoRepository {
     private val allowedMimeTypes = setOf("video/mp4", "video/webm", "video/quicktime")
 
     private fun idToken(): String {
-        val user = auth.currentUser ?: throw IllegalStateException("Sign in to PeopleHub first.")
+        val user = auth.currentUser ?: throw IllegalStateException("Sign in to FaceHUB first.")
         if (!user.isEmailVerified) throw IllegalStateException("Verify your email before uploading videos.")
         return Tasks.await(user.getIdToken(true)).token
             ?: throw IllegalStateException("Firebase could not provide an ID token.")
