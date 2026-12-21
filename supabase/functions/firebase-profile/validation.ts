@@ -25,19 +25,20 @@ export function validateProfileUpdates(input: Record<string, unknown>):
 }
 
 export function validatePost(input: Record<string, unknown>):
-  | { ok: true; body: string; visibility: "public" | "friends" }
+  | { ok: true; body: string; visibility: "public" | "followers" }
   | { ok: false; error: string } {
   const body = typeof input.body === "string" ? input.body.trim() : "";
   if (Object.prototype.hasOwnProperty.call(input, "visibility") && typeof input.visibility !== "string") {
     return { ok: false, error: "Post visibility must be text." };
   }
-  const visibility = typeof input.visibility === "string" ? input.visibility : "friends";
+  const requestedVisibility = typeof input.visibility === "string" ? input.visibility : "friends";
+  const visibility = requestedVisibility === "friends" ? "followers" : requestedVisibility;
   const hasMedia = Array.isArray(input.media_paths) && input.media_paths.length > 0;
   if ((!body && !hasMedia) || body.length > 5000) {
     return { ok: false, error: "A post needs text or at least one photo, and text cannot exceed 5000 characters." };
   }
-  if (visibility !== "public" && visibility !== "friends") {
-    return { ok: false, error: "Post visibility must be public or friends." };
+  if (visibility !== "public" && visibility !== "followers") {
+    return { ok: false, error: "Post visibility must be public or followers." };
   }
   return { ok: true, body, visibility };
 }
@@ -88,7 +89,7 @@ export function validateStory(input: Record<string, unknown>):
   | { ok: true; body: string; visibility: "public" | "friends" }
   | { ok: false; error: string } {
   const body = typeof input.body === "string" ? input.body.trim() : "";
-  if (!body || body.length > 1000) return { ok: false, error: "Story text must be between 1 and 1000 characters." };
+  if (!body || body.length > 240) return { ok: false, error: "Text Stories must be between 1 and 240 characters." };
   if (Object.prototype.hasOwnProperty.call(input, "visibility") && typeof input.visibility !== "string") {
     return { ok: false, error: "Story visibility must be text." };
   }
