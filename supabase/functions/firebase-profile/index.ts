@@ -492,17 +492,13 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "feed_read") {
-    const { data: links, error: friendshipError } = await admin.from("friend_requests")
-      .select("requester_id,recipient_id")
-      .eq("status", "accepted")
-      .or(`requester_id.eq.${currentProfile.id},recipient_id.eq.${currentProfile.id}`);
-    if (friendshipError) {
-      console.error("Friend lookup failed", friendshipError.code);
+    const { data: followRows, error: followError } = await admin.from("follows")
+      .select("following_id").eq("follower_id", currentProfile.id);
+    if (followError) {
+      console.error("Follow lookup failed", followError.code);
       return json(500, { error: "Could not load your feed." });
     }
-    const friendIds = [...new Set((links ?? []).map((link) =>
-      link.requester_id === currentProfile!.id ? link.recipient_id : link.requester_id
-    ))];
+    const friendIds = [...new Set((followRows ?? []).map((row) => row.following_id))];
     const [publicResult, ownResult, friendResult] = await Promise.all([
       admin.from("posts").select(POST_FIELDS).eq("visibility", "public")
         .order("created_at", { ascending: false }).limit(30),
@@ -749,7 +745,7 @@ Deno.serve(async (req: Request) => {
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const { data: story, error } = await admin.from("stories").insert({
-      user_id: currentProfile.id, text_content: body, visibility, expires_at: expiresAt,
+      user_id: currentProfile.id, text_content: body, media_type: "text", background: "linear-gradient(135deg,#1877f2,#6d28d9)", visibility, expires_at: expiresAt,
     }).select("id,user_id,text_content,visibility,created_at,expires_at").single();
     if (error || !story) return json(500, { error: "Could not publish your Story." });
     return json(201, { story });
