@@ -80,7 +80,7 @@ export async function handleRequest(req: Request): Promise<Response> {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const jwtSecret = Deno.env.get("SUPABASE_JWT_SECRET") || "";
+  const jwtSecret = Deno.env.get("FACEHUB_REALTIME_JWT_SECRET") || "";
   if (!supabaseUrl || !serviceRoleKey || !jwtSecret) {
     return reply(503, { error: "Realtime token service is not configured." });
   }
