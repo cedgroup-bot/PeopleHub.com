@@ -120,7 +120,7 @@ internal class NotificationsRepositoryCore(
 
     private fun currentProfileId(): String {
         val id = profileIdProvider()
-        require(id.isNotBlank()) { "A PeopleHub profile ID is required." }
+        require(id.isNotBlank()) { "A FaceHUB profile ID is required." }
         return id
     }
 }
