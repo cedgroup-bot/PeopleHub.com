@@ -12,10 +12,12 @@ on:
   push:
     branches:
       - main
+      - fix/facehub-official-supabase-config-main
     paths:
       - "supabase/functions/firebase-profile/**"
       - "supabase/functions/video-gateway/**"
       - "supabase/functions/messenger-turn-credentials/**"
+      - "supabase/functions/firebase-call-signaling/**"
       - "supabase/functions/firebase-realtime-token/**"
       - ".github/workflows/supabase-edge-tests.yml"
 
