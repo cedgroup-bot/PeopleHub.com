@@ -1,10 +1,12 @@
 package com.peoplehub.app
 
+import io.github.jan.supabase.realtime.PostgresAction
+import io.github.jan.supabase.realtime.channel
+import io.github.jan.supabase.realtime.postgresChangeFlow
+import io.github.jan.supabase.realtime.realtime
+import io.github.jan.supabase.realtime.updateAuth
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import io.github.jan.supabase.realtime.PostgresAction
-import io.github.jan.supabase.realtime.postgresChangeFlow
-import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -12,11 +14,8 @@ import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 
 /**
- * Owns exactly one authenticated, conversation-scoped Messenger Realtime channel.
- *
- * Firebase remains the identity provider. The Supabase Kotlin client's Realtime
- * access-token callback is the source of truth for heartbeat refreshes; setAuth()
- * also pushes a newly observed Firebase ID token to already-subscribed channels.
+ * Owns one authenticated, conversation-scoped Messenger Postgres Changes channel.
+ * Firebase remains the identity provider; tokens are refreshed on app resume.
  */
 class FaceHubMessengerRealtime(
     private val conversationId: String,
@@ -31,22 +30,6 @@ class FaceHubMessengerRealtime(
     private var started = false
     private var ownerFirebaseUid: String? = null
 
-    private val idTokenListener = FirebaseAuth.IdTokenListener { firebaseAuth ->
-        val user = firebaseAuth.currentUser
-        scope.launch {
-            try {
-                if (user == null || user.uid != ownerFirebaseUid) {
-                    // Never carry a conversation subscription across account changes.
-                    stop()
-                } else {
-                    applyFirebaseToken(user, forceRefresh = false)
-                }
-            } catch (error: Throwable) {
-                onError(error)
-            }
-        }
-    }
-
     init {
         require(conversationId.isNotBlank()) { "A conversation ID is required." }
     }
@@ -57,20 +40,17 @@ class FaceHubMessengerRealtime(
         ownerFirebaseUid = user.uid
         applyFirebaseToken(user, forceRefresh = false)
 
-        val activeChannel = client.channel("facehub-messages-$conversationId") {
-            isPrivate = false
-        }
+        val activeChannel = client.channel("facehub-messages-$conversationId")
         val changes = activeChannel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
-            filter("conversation_id", FilterOperator.EQ, conversationId)
+            filter = "conversation_id=eq.$conversationId"
         }
 
         channel = activeChannel
         collector = scope.launch {
             changes.collect { change ->
-                val payload = change.record.toString()
                 try {
-                    onMessage(JSONObject(payload))
+                    onMessage(JSONObject(change.record.toString()))
                 } catch (error: Throwable) {
                     onError(error)
                 }
@@ -80,30 +60,36 @@ class FaceHubMessengerRealtime(
         try {
             activeChannel.subscribe(blockUntilSubscribed = true)
             started = true
-            auth.addIdTokenListener(idTokenListener)
         } catch (error: Throwable) {
             collector?.cancel()
             collector = null
             client.realtime.removeChannel(activeChannel)
             channel = null
+            ownerFirebaseUid = null
             throw error
         }
     }
 
-    /** Force a Firebase refresh and immediately re-authorize active Realtime channels. */
+    /** Refresh the Firebase token and update the active channel before reconnecting/resuming. */
     suspend fun refreshAuth() {
-        val user = auth.currentUser ?: error("No signed-in Firebase account.")
+        val user = auth.currentUser ?: run {
+            stop()
+            error("No signed-in Firebase account.")
+        }
+        if (user.uid != ownerFirebaseUid) {
+            stop()
+            error("Firebase account changed; the previous conversation channel was closed.")
+        }
         applyFirebaseToken(user, forceRefresh = true)
     }
 
     private suspend fun applyFirebaseToken(user: FirebaseUser, forceRefresh: Boolean) {
         val token = user.getIdToken(forceRefresh).await().token
             ?: error("Firebase did not return an ID token.")
-        client.realtime.setAuth(token)
+        channel?.updateAuth(token) ?: client.realtime.setAuth(token)
     }
 
     suspend fun stop() {
-        auth.removeIdTokenListener(idTokenListener)
         collector?.cancel()
         collector = null
         val activeChannel = channel
