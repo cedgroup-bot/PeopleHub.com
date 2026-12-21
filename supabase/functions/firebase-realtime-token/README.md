@@ -10,6 +10,6 @@ Required server-side Edge Function secrets:
 
 The function accepts ES256 (P-256) and RS256 private JWKs. It rejects public-only keys, missing key IDs, unsupported algorithms, and mismatched key types. Never put this JWK in Android, web assets, source control, logs, or chat.
 
-The Android app calls this function with its Firebase ID token, then calls `SupabaseClient.realtime.setAuth(access_token)` before subscribing. Token expiry is eight minutes; the client must refresh before expiry and reconnect/resubscribe if the Realtime connection reports an authentication failure.
+The FACEHUB Android app calls this function with its Firebase ID token, then calls `SupabaseClient.realtime.setAuth(access_token)` before subscribing. Token expiry is eight minutes; the client must refresh before expiry and reconnect/resubscribe if the Realtime connection reports an authentication failure.
 
 Gateway config has `verify_jwt = false` because the request is authenticated by explicit Firebase JWT verification in this function. The Supabase Realtime JWT is independently signed with the imported signing key, and Postgres RLS uses its `sub` as `auth.uid()`.
