@@ -4,6 +4,7 @@ import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuth
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.postgresChangeFlow
+import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -90,8 +91,9 @@ object MessagingRealtime {
                 val initialToken = withContext(Dispatchers.IO) { RealtimeTokenRepository.fetch() }
                 client.realtime.setAuth(initialToken)
 
-                channel = client.realtime.channel("facehub-messages-$conversationId")
-                val messageChanges = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+                val activeChannel = client.realtime.channel("facehub-messages-$conversationId")
+                channel = activeChannel
+                val messageChanges = activeChannel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                     table = "messages"
                     filter("conversation_id", FilterOperator.EQ, conversationId)
                 }
@@ -102,7 +104,7 @@ object MessagingRealtime {
                     }
                 }
 
-                channel.subscribe(blockUntilSubscribed = true)
+                activeChannel.subscribe(blockUntilSubscribed = true)
                 refreshJob = launch {
                     while (isActive) {
                         delay(5 * 60 * 1000L)
