@@ -8,3 +8,6 @@ verify_jwt = false
 
 [functions.messenger-turn-credentials]
 verify_jwt = false
+
+[functions.firebase-realtime-token]
+verify_jwt = false
