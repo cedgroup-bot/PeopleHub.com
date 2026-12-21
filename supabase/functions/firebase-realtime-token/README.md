@@ -1,6 +1,6 @@
 # Firebase Realtime token gateway
 
-This Edge Function verifies Firebase ID tokens for project `peoplehub-bdc03`, resolves `profiles.firebase_uid` to the linked Supabase profile UUID, and signs an eight-minute JWT with a dedicated HS256 signing key. The JWT contains `sub=<profile UUID>` and `role=authenticated`; it never uses or returns the service-role key.
+This Edge Function verifies Firebase ID tokens for project `facehub-f81c3`, resolves `profiles.firebase_uid` to the linked Supabase profile UUID, and signs an eight-minute JWT with a dedicated HS256 signing key. The JWT contains `sub=<profile UUID>` and `role=authenticated`; it never uses or returns the service-role key.
 
 Required server-side Edge Function secrets:
 
