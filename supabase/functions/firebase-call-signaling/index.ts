@@ -101,8 +101,8 @@ export async function handleRequest(req: Request): Promise<Response> {
     .select("user_id").eq("conversation_id", call.conversation_id);
   if (membersError) return reply(500, { error: "Could not verify current call membership." });
   const memberIds = new Set((currentMembers ?? []).map(member => member.user_id));
-  if (!conversation || conversation.kind !== "direct" || memberIds.size !== 2 ||
-      !memberIds.has(call.caller_id) || !memberIds.has(call.callee_id)) {
+  if (action !== "call_end" && (!conversation || conversation.kind !== "direct" || memberIds.size !== 2 ||
+      !memberIds.has(call.caller_id) || !memberIds.has(call.callee_id))) {
     return reply(403, { error: "Call participants are no longer both members of this direct conversation." });
   }
 
