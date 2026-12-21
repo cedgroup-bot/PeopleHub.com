@@ -14,7 +14,7 @@ const corsHeaders = {
   "Content-Type": "application/json",
 };
 const PROFILE_FIELDS = "id,username,display_name,bio,avatar_url,cover_url,firebase_uid";
-const POST_FIELDS = "id,author_id,body,visibility,page_id,group_id,created_at,updated_at";
+const POST_FIELDS = "id,author_id,body,visibility,created_at,updated_at";
 
 function json(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), { status, headers: corsHeaders });
@@ -26,7 +26,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 
 async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any, profileId: string) {
-  if (!post || post.deleted_at) return false;
+  if (!post) return false;
   if (post.author_id === profileId || post.visibility === "public") return true;
   if (post.visibility !== "friends") return false;
   const { data, error } = await admin.from("friend_requests").select("id")
@@ -242,7 +242,9 @@ Deno.serve(async (req: Request) => {
     return json(200, { profile: updated });
   }
 
-  if (action === "page_create" || action === "group_create") {
+  if (action === "group_create" || action.startsWith("group_")) return json(501, { error: "Groups are not yet supported by the official FaceHUB database schema." });
+
+  if (action === "page_create") {
     const name = typeof input.name === "string" ? input.name.trim() : "";
     const description = typeof input.description === "string" ? input.description.trim() : "";
     if (name.length < 2 || name.length > 80) return json(400, { error: "Name must be between 2 and 80 characters." });
@@ -251,8 +253,8 @@ Deno.serve(async (req: Request) => {
       const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 42);
       const slug = `${slugBase || "page"}-${crypto.randomUUID().slice(0, 8)}`;
       const { data: page, error } = await admin.from("pages")
-        .insert({ owner_id: currentProfile.id, name, slug, description })
-        .select("id,owner_id,name,slug,description,created_at").single();
+        .insert({ created_by: currentProfile.id, name, description })
+        .select("id,created_by,name,description,created_at").single();
       if (error || !page) return json(500, { error: "Could not create this Page." });
       const { error: memberError } = await admin.from("page_members")
         .insert({ page_id: page.id, user_id: currentProfile.id, role: "owner" });
@@ -262,18 +264,7 @@ Deno.serve(async (req: Request) => {
       }
       return json(201, { page });
     }
-    const privacy = input.privacy === "private" ? "private" : "public";
-    const { data: group, error } = await admin.from("groups")
-      .insert({ owner_id: currentProfile.id, name, description, privacy })
-      .select("id,owner_id,name,description,privacy,created_at").single();
-    if (error || !group) return json(500, { error: "Could not create this Group." });
-    const { error: memberError } = await admin.from("group_members")
-      .insert({ group_id: group.id, user_id: currentProfile.id, role: "owner", status: "active" });
-    if (memberError) {
-      await admin.from("groups").delete().eq("id", group.id);
-      return json(500, { error: "Could not finish Group ownership setup." });
-    }
-    return json(201, { group });
+    return json(501, { error: "Groups are not yet supported by the official FaceHUB database schema." });
   }
 
   if (action === "group_join") {
@@ -379,7 +370,7 @@ Deno.serve(async (req: Request) => {
 
   if (action === "page_list") {
     const { data, error } = await admin.from("page_members")
-      .select("role,page:pages(id,name,slug,description,owner_id,created_at)")
+      .select("role,page:pages(id,name,description,created_by,created_at)")
       .eq("user_id", currentProfile.id);
     if (error) return json(500, { error: "Could not load your Pages." });
     return json(200, { pages: data ?? [] });
@@ -400,7 +391,7 @@ Deno.serve(async (req: Request) => {
     const destination = validatePostDestination(input);
     if (!destination.ok) return json(400, { error: destination.error });
     const { destinationType, destinationId } = destination;
-    const insert: Record<string, unknown> = { author_id: currentProfile.id, body, visibility, page_id: null, group_id: null };
+    const insert: Record<string, unknown> = { author_id: currentProfile.id, body, visibility };
     const mediaValidation = validatePostMediaPaths(input.media_paths, uid);
     if (!mediaValidation.ok) return json(400, { error: mediaValidation.error });
     const mediaPaths = mediaValidation.paths;
@@ -413,6 +404,7 @@ Deno.serve(async (req: Request) => {
       const fileMime = String(fileInfo.contentType ?? metadata.mimetype ?? metadata.contentType ?? "");
       if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > 8 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(fileMime)) return json(400, { error: "An uploaded photo has an unsupported format or size." });
     }
+    if (destinationType !== "profile") return json(501, { error: "Page and Group publishing require the dedicated destination-post workflow; profile posts are supported here." });
     if (destinationType !== "profile") {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destinationId)) {
         return json(400, { error: "A valid destination_id is required." });
@@ -439,7 +431,7 @@ Deno.serve(async (req: Request) => {
       return json(500, { error: "Could not publish your post." });
     }
     if (mediaPaths.length) {
-      const rows = mediaPaths.map((storagePath, position) => ({ post_id: created.id, uploader_id: currentProfile.id, storage_path: storagePath, media_type: "image", position }));
+      const rows = mediaPaths.map((storagePath, position) => ({ post_id: created.id, owner_id: currentProfile.id, storage_path: storagePath, media_type: "image", position }));
       const { error: mediaError } = await admin.from("post_media").insert(rows);
       if (mediaError) {
         console.error("Post media metadata insert failed", mediaError.code);
@@ -556,14 +548,14 @@ Deno.serve(async (req: Request) => {
       posts.set(item.id, item);
     }
     let feed = [...posts.values()];
-    const { data: myShares, error: shareReadError } = await admin.from("post_shares")
-      .select("post_id,caption,created_at").eq("user_id", currentProfile.id)
+    const { data: myShares, error: shareReadError } = await admin.from("post_reposts")
+      .select("source_post_id,caption,created_at").eq("user_id", currentProfile.id)
       .order("created_at", { ascending: false }).limit(30);
     if (shareReadError) {
       console.error("Repost lookup failed", shareReadError.code);
       return json(500, { error: "Could not load your feed." });
     }
-    const sharedIds = [...new Set((myShares ?? []).map((share) => share.post_id))];
+    const sharedIds = [...new Set((myShares ?? []).map((share) => share.source_post_id))];
     if (sharedIds.length) {
       const { data: sharedPosts, error: sharedPostError } = await admin.from("posts")
         .select(POST_FIELDS).in("id", sharedIds);
@@ -571,7 +563,7 @@ Deno.serve(async (req: Request) => {
         console.error("Reposted post lookup failed", sharedPostError.code);
         return json(500, { error: "Could not load your feed." });
       }
-      const sharesByPost = new Map((myShares ?? []).map((share) => [share.post_id, share]));
+      const sharesByPost = new Map((myShares ?? []).map((share) => [share.source_post_id, share]));
       for (const sharedPost of sharedPosts ?? []) {
         const share = sharesByPost.get(sharedPost.id);
         if (posts.has(sharedPost.id)) {
@@ -702,13 +694,13 @@ Deno.serve(async (req: Request) => {
       if (error || !repost) return json(500, { error: "Could not repost to this destination." });
       return json(201, { reposted: true, repost });
     }
-    const { data: existing, error: existingError } = await admin.from("post_shares")
-      .select("id").eq("post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
+    const { data: existing, error: existingError } = await admin.from("post_reposts")
+      .select("id").eq("source_post_id", postId).eq("user_id", currentProfile.id).maybeSingle();
     if (existingError) return json(500, { error: "Could not check your repost." });
     if (existing) return json(200, { reposted: false, already_reposted: true });
-    const { data: share, error } = await admin.from("post_shares")
-      .insert({ post_id: postId, user_id: currentProfile.id, caption })
-      .select("id,post_id,user_id,caption,created_at").single();
+    const { data: share, error } = await admin.from("post_reposts")
+      .insert({ source_post_id: postId, user_id: currentProfile.id, caption })
+      .select("id,source_post_id,user_id,caption,created_at").single();
     if (error || !share) {
       console.error("Repost create failed", error?.code ?? "unknown");
       return json(500, { error: "Could not repost this post." });
@@ -810,8 +802,8 @@ Deno.serve(async (req: Request) => {
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const { data: story, error } = await admin.from("stories").insert({
-      author_id: currentProfile.id, body, visibility, expires_at: expiresAt,
-    }).select("id,author_id,body,visibility,created_at,expires_at").single();
+      user_id: currentProfile.id, text_content: body, visibility, expires_at: expiresAt,
+    }).select("id,user_id,text_content,visibility,created_at,expires_at").single();
     if (error || !story) return json(500, { error: "Could not publish your Story." });
     return json(201, { story });
   }
@@ -823,10 +815,10 @@ Deno.serve(async (req: Request) => {
     const friendIds = [...new Set((friendships ?? []).map((f) => f.requester_id === currentProfile.id ? f.recipient_id : f.requester_id))];
     const visibleIds = [...friendIds, currentProfile.id];
     const activeAfter = new Date().toISOString();
-    const storyFields = "id,author_id,body,visibility,created_at,expires_at";
+    const storyFields = "id,user_id,text_content,visibility,created_at,expires_at";
     const [friendStories, publicStories] = await Promise.all([
       admin.from("stories").select(storyFields).gt("expires_at", activeAfter)
-        .in("author_id", visibleIds).order("created_at", { ascending: false }).limit(100),
+        .in("user_id", visibleIds).order("created_at", { ascending: false }).limit(100),
       // Public Stories must be queried independently; restricting this query to
       // friend IDs accidentally hid public Stories from non-friends.
       admin.from("stories").select(storyFields).eq("visibility", "public")
@@ -841,12 +833,12 @@ Deno.serve(async (req: Request) => {
     const stories = [...uniqueStories.values()]
       .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100).reverse();
     const filtered = stories.filter((story) =>
-      story.author_id === currentProfile.id || story.visibility === "public" || (story.visibility === "friends" && friendIds.includes(story.author_id))
+      story.user_id === currentProfile.id || story.visibility === "public" || (story.visibility === "friends" && friendIds.includes(story.user_id))
     );
     const result = [];
     for (const story of filtered) {
       const { data: author, error: authorError } = await admin.from("profiles")
-        .select("id,username,display_name,avatar_url").eq("id", story.author_id).maybeSingle();
+        .select("id,username,display_name,avatar_url").eq("id", story.user_id).maybeSingle();
       if (authorError) return json(500, { error: "Could not load Story author." });
       result.push({ ...story, author });
     }
@@ -856,8 +848,8 @@ Deno.serve(async (req: Request) => {
   if (action === "story_delete") {
     const storyId = typeof input.story_id === "string" ? input.story_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storyId)) return json(400, { error: "A valid story_id is required." });
-    const { data, error } = await admin.from("stories").update({ deleted_at: new Date().toISOString() })
-      .eq("id", storyId).eq("author_id", currentProfile.id).select("id").maybeSingle();
+    const { data, error } = await admin.from("stories").delete()
+      .eq("id", storyId).eq("user_id", currentProfile.id).select("id").maybeSingle();
     if (error) return json(500, { error: "Could not delete this Story." });
     if (!data) return json(404, { error: "Story not found." });
     return json(200, { deleted: true });
