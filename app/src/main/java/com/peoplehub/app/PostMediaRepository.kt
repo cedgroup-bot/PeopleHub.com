@@ -31,7 +31,7 @@ object PostMediaRepository {
         val signedUrl = prepared.optString("signed_upload_url")
         val token = prepared.optString("upload_token")
         require(path.isNotBlank() && signedUrl.isNotBlank() && token.isNotBlank()) {
-            "PeopleHub did not return a secure photo upload grant."
+            "FaceHUB did not return a secure photo upload grant."
         }
         try {
             val resolvedUrl = if (signedUrl.startsWith("https://") || signedUrl.startsWith("http://")) signedUrl
