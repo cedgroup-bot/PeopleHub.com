@@ -1595,7 +1595,15 @@ class MainActivity : Activity() {
                         activeComments.isEmpty() -> section(label("No comments yet. Start the conversation.", 14, muted).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }, Color.WHITE, 1)
                         else -> activeComments.forEach { comment ->
                             val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Color.WHITE) }
-                            row.addView(label("PeopleHub member", 13, ink, true))
+                            val commentAuthor = comment.optJSONObject("author")
+                            val commentAuthorId = comment.optString("author_id")
+                            val commentAuthorName = commentAuthor?.optString("display_name")?.takeIf { it.isNotBlank() }
+                                ?: if (commentAuthorId == signedProfile.optString("id")) signedProfile.optString("display_name").ifBlank { "You" }
+                                else "Unknown member"
+                            row.addView(label(commentAuthorName, 13, ink, true))
+                            commentAuthor?.optString("username")?.takeIf { it.isNotBlank() }?.let { username ->
+                                row.addView(label("@$username", 11, muted))
+                            }
                             row.addView(label(comment.optString("body"), 14, ink).apply { setPadding(0, dp(5), 0, 0) })
                             row.addView(label(comment.optString("created_at").replace("T", " ").take(16), 11, muted).apply { setPadding(0, dp(4), 0, 0) })
                             section(row, Color.WHITE, 1)
