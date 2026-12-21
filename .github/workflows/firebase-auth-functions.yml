@@ -51,4 +51,4 @@ jobs:
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
 
       - name: Deploy automatic Firebase Auth claim trigger
-        run: firebase deploy --only functions:syncSupabaseAuthenticatedRole --project peoplehub-bdc03 --non-interactive
+        run: firebase deploy --only functions:syncSupabaseAuthenticatedRole --project facehub-f81c3 --non-interactive
