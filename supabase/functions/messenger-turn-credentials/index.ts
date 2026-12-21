@@ -41,7 +41,7 @@ export async function verifyFaceHubFirebaseToken(token: string) {
 
 /** TURN credentials are issued only to a linked FaceHUB identity that belongs
  * to an active call session and one of its two participants. */
-export async function authorizeDirectCall(admin: ReturnType<typeof createClient>, uid: string, callId: string) {
+export async function authorizeDirectCall(admin: any, uid: string, callId: string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(callId)) {
     return { ok: false as const, status: 400, error: "A valid call_id is required." };
   }
@@ -49,19 +49,20 @@ export async function authorizeDirectCall(admin: ReturnType<typeof createClient>
   const { data: profile, error: profileError } = await admin.from("profiles")
     .select("id").eq("firebase_uid", uid).maybeSingle();
   if (profileError) throw new Error("Could not resolve the linked FaceHUB identity.");
-  if (!profile) return { ok: false as const, status: 403, error: "This Firebase account is not linked to a FaceHUB profile." };
+  if (!profile || typeof profile.id !== "string") return { ok: false as const, status: 403, error: "This Firebase account is not linked to a FaceHUB profile." };
 
+  const profileId = profile.id;
   const { data: call, error: callError } = await admin.from("call_sessions")
     .select("id,conversation_id,caller_id,callee_id,status").eq("id", callId).maybeSingle();
   if (callError) throw new Error("Could not verify the call session.");
-  if (!call || (call.caller_id !== profile.id && call.callee_id !== profile.id)) {
+  if (!call || (call.caller_id !== profileId && call.callee_id !== profileId)) {
     return { ok: false as const, status: 404, error: "An eligible call session was not found." };
   }
   if (call.status !== "ringing" && call.status !== "accepted") {
     return { ok: false as const, status: 409, error: "This call is no longer eligible for TURN credentials." };
   }
 
-  const otherId = call.caller_id === profile.id ? call.callee_id : call.caller_id;
+  const otherId = call.caller_id === profileId ? call.callee_id : call.caller_id;
   const { data: conversation, error: conversationError } = await admin.from("conversations")
     .select("id,kind").eq("id", call.conversation_id).maybeSingle();
   if (conversationError) throw new Error("Could not verify the direct conversation.");
@@ -72,11 +73,11 @@ export async function authorizeDirectCall(admin: ReturnType<typeof createClient>
     .select("user_id").eq("conversation_id", call.conversation_id);
   if (membersError) throw new Error("Could not verify current conversation membership.");
   const currentMembers = new Set((members ?? []).map(member => member.user_id));
-  if (currentMembers.size !== 2 || !currentMembers.has(profile.id) || !currentMembers.has(otherId)) {
+  if (currentMembers.size !== 2 || !currentMembers.has(profileId) || !currentMembers.has(otherId)) {
     return { ok: false as const, status: 403, error: "The call participants are no longer both members of this conversation." };
   }
 
-  return { ok: true as const, profileId: profile.id, otherId, callId: call.id };
+  return { ok: true as const, profileId, otherId, callId: call.id };
 }
 
 export async function handleRequest(request: Request): Promise<Response> {
