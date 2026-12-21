@@ -29,12 +29,14 @@ class FaceHubMessengerRealtime(
     private var channel: io.github.jan.supabase.realtime.RealtimeChannel? = null
     private var collector: Job? = null
     private var started = false
+    private var ownerFirebaseUid: String? = null
 
     private val idTokenListener = FirebaseAuth.IdTokenListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         scope.launch {
             try {
-                if (user == null) {
+                if (user == null || user.uid != ownerFirebaseUid) {
+                    // Never carry a conversation subscription across account changes.
                     stop()
                 } else {
                     applyFirebaseToken(user, forceRefresh = false)
@@ -52,6 +54,7 @@ class FaceHubMessengerRealtime(
     suspend fun start() {
         if (started) return
         val user = auth.currentUser ?: error("A signed-in Firebase account is required.")
+        ownerFirebaseUid = user.uid
         applyFirebaseToken(user, forceRefresh = false)
 
         val activeChannel = client.channel("facehub-messages-$conversationId") {
@@ -106,6 +109,7 @@ class FaceHubMessengerRealtime(
         val activeChannel = channel
         channel = null
         started = false
+        ownerFirebaseUid = null
         if (activeChannel != null) {
             client.realtime.removeChannel(activeChannel)
         }
