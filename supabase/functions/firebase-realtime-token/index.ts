@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify, SignJWT } from "https://deno.land/x/jose@v5.9.6/index.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-const FIREBASE_PROJECT_ID = "peoplehub-bdc03";
+const FIREBASE_PROJECT_ID = "facehub-f81c3";
 const FIREBASE_ISSUER = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
 const FIREBASE_JWKS = createRemoteJWKSet(new URL(
   "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
