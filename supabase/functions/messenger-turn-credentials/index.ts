@@ -62,6 +62,19 @@ export async function authorizeDirectCall(admin: ReturnType<typeof createClient>
   }
 
   const otherId = call.caller_id === profile.id ? call.callee_id : call.caller_id;
+  const { data: conversation, error: conversationError } = await admin.from("conversations")
+    .select("id,kind").eq("id", call.conversation_id).maybeSingle();
+  if (conversationError) throw new Error("Could not verify the direct conversation.");
+  if (!conversation || conversation.kind !== "direct") {
+    return { ok: false as const, status: 403, error: "The call is no longer attached to a direct conversation." };
+  }
+  const { data: members, error: membersError } = await admin.from("conversation_members")
+    .select("user_id").eq("conversation_id", call.conversation_id);
+  if (membersError) throw new Error("Could not verify current conversation membership.");
+  const currentMembers = new Set((members ?? []).map(member => member.user_id));
+  if (currentMembers.size !== 2 || !currentMembers.has(profile.id) || !currentMembers.has(otherId)) {
+    return { ok: false as const, status: 403, error: "The call participants are no longer both members of this conversation." };
+  }
 
   return { ok: true as const, profileId: profile.id, otherId, callId: call.id };
 }
