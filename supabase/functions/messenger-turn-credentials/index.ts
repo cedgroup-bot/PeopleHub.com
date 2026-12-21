@@ -40,7 +40,7 @@ export async function verifyFaceHubFirebaseToken(token: string) {
 }
 
 /** TURN credentials are issued only to a linked FaceHUB identity that belongs
- * to a direct conversation and has no block relationship with the other member. */
+ * to an active call session and one of its two participants. */
 export async function authorizeDirectCall(admin: ReturnType<typeof createClient>, uid: string, callId: string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(callId)) {
     return { ok: false as const, status: 400, error: "A valid call_id is required." };
