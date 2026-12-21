@@ -96,3 +96,12 @@ jobs:
           test "$BASE_CERT" = "$PR_CERT" || { echo "::error::Signer mismatch; do not merge or publish."; exit 1; }
           echo "Verified signer continuity against production release $TAG."
           echo "SHA-256: $PR_CERT"
+
+      - name: Upload signed release APK for PR testing
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: facehub-signed-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
