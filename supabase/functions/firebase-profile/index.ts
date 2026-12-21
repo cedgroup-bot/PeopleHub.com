@@ -29,9 +29,9 @@ async function canViewPost(admin: SupabaseClient<any, "public", any>, post: any,
   if (!post || post.deleted_at) return false;
   if (post.author_id === profileId || post.visibility === "public") return true;
   if (post.visibility !== "friends") return false;
-  const { data, error } = await admin.from("friendships").select("id")
+  const { data, error } = await admin.from("friend_requests").select("id")
     .eq("status", "accepted")
-    .or(`and(requester_id.eq.${profileId},addressee_id.eq.${post.author_id}),and(requester_id.eq.${post.author_id},addressee_id.eq.${profileId})`)
+    .or(`and(requester_id.eq.${profileId},recipient_id.eq.${post.author_id}),and(requester_id.eq.${post.author_id},recipient_id.eq.${profileId})`)
     .limit(1);
   if (error) throw error;
   return (data ?? []).length > 0;
@@ -482,7 +482,7 @@ Deno.serve(async (req: Request) => {
     }
     const column = isPage ? "page_id" : "group_id";
     const { data: posts, error } = await admin.from("posts").select(POST_FIELDS)
-      .eq(column, id).is("deleted_at", null).order("created_at", { ascending: false }).limit(50);
+      .eq(column, id).order("created_at", { ascending: false }).limit(50);
     if (error) return json(500, { error: "Could not load this destination feed." });
 
     // Public destination feeds still respect each post author's audience.
@@ -512,7 +512,7 @@ Deno.serve(async (req: Request) => {
 
   if (action === "profile_posts_read") {
     const { data: ownPosts, error } = await admin.from("posts").select(POST_FIELDS)
-      .eq("author_id", currentProfile.id).is("deleted_at", null)
+      .eq("author_id", currentProfile.id)
       .order("created_at", { ascending: false }).limit(50);
     if (error) return json(500, { error: "Could not load your profile posts." });
     try {
@@ -526,25 +526,25 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "feed_read") {
-    const { data: links, error: friendshipError } = await admin.from("friendships")
-      .select("requester_id,addressee_id")
+    const { data: links, error: friendshipError } = await admin.from("friend_requests")
+      .select("requester_id,recipient_id")
       .eq("status", "accepted")
-      .or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`);
+      .or(`requester_id.eq.${currentProfile.id},recipient_id.eq.${currentProfile.id}`);
     if (friendshipError) {
       console.error("Friend lookup failed", friendshipError.code);
       return json(500, { error: "Could not load your feed." });
     }
     const friendIds = [...new Set((links ?? []).map((link) =>
-      link.requester_id === currentProfile!.id ? link.addressee_id : link.requester_id
+      link.requester_id === currentProfile!.id ? link.recipient_id : link.requester_id
     ))];
     const [publicResult, ownResult, friendResult] = await Promise.all([
-      admin.from("posts").select(POST_FIELDS).eq("visibility", "public").is("deleted_at", null)
+      admin.from("posts").select(POST_FIELDS).eq("visibility", "public")
         .order("created_at", { ascending: false }).limit(30),
-      admin.from("posts").select(POST_FIELDS).eq("author_id", currentProfile.id).is("deleted_at", null)
+      admin.from("posts").select(POST_FIELDS).eq("author_id", currentProfile.id)
         .order("created_at", { ascending: false }).limit(30),
       friendIds.length
         ? admin.from("posts").select(POST_FIELDS).in("author_id", friendIds).eq("visibility", "friends")
-            .is("deleted_at", null).order("created_at", { ascending: false }).limit(30)
+            .order("created_at", { ascending: false }).limit(30)
         : Promise.resolve({ data: [], error: null }),
     ]);
     if (publicResult.error || ownResult.error || friendResult.error) {
@@ -566,7 +566,7 @@ Deno.serve(async (req: Request) => {
     const sharedIds = [...new Set((myShares ?? []).map((share) => share.post_id))];
     if (sharedIds.length) {
       const { data: sharedPosts, error: sharedPostError } = await admin.from("posts")
-        .select(POST_FIELDS).in("id", sharedIds).is("deleted_at", null);
+        .select(POST_FIELDS).in("id", sharedIds);
       if (sharedPostError) {
         console.error("Reposted post lookup failed", sharedPostError.code);
         return json(500, { error: "Could not load your feed." });
@@ -609,7 +609,7 @@ Deno.serve(async (req: Request) => {
       if (row.user_id === currentProfile.id) myReactions.set(row.post_id, row.reaction);
     }
     const { data: commentRows, error: commentCountError } = feedIds.length
-      ? await admin.from("post_comments").select("post_id").in("post_id", feedIds).is("deleted_at", null)
+      ? await admin.from("comments").select("post_id").in("post_id", feedIds)
       : { data: [], error: null };
     if (commentCountError) {
       console.error("Comment count query failed", commentCountError.code);
@@ -642,7 +642,7 @@ Deno.serve(async (req: Request) => {
       return json(400, { error: "A valid post_id is required." });
     }
     const { data: post, error } = await admin.from("posts")
-      .select(POST_FIELDS).eq("id", postId).is("deleted_at", null).maybeSingle();
+      .select(POST_FIELDS).eq("id", postId).maybeSingle();
     if (error) return json(500, { error: "Could not load the post." });
     let allowed = false;
     try { allowed = await canViewPost(admin, post, currentProfile.id); }
@@ -730,9 +730,9 @@ Deno.serve(async (req: Request) => {
     if (!allowed) return json(404, { error: "Post not found." });
 
     if (action === "comment_read") {
-      const { data, error } = await admin.from("post_comments")
+      const { data, error } = await admin.from("comments")
         .select("id,post_id,author_id,body,created_at")
-        .eq("post_id", postId).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
+        .eq("post_id", postId).order("created_at", { ascending: true }).limit(100);
       if (error) { console.error("Comment read failed", error.code); return json(500, { error: "Could not load comments." }); }
       try {
         const comments = await attachPostAuthors(admin, (data ?? []) as Array<Record<string, unknown>>);
@@ -746,7 +746,7 @@ Deno.serve(async (req: Request) => {
     if (action === "comment_create") {
       const validation = validateComment(input);
       if (!validation.ok) return json(400, { error: validation.error });
-      const { data, error } = await admin.from("post_comments")
+      const { data, error } = await admin.from("comments")
         .insert({ post_id: postId, author_id: currentProfile.id, body: validation.body })
         .select("id,post_id,author_id,body,created_at").single();
       if (error || !data) { console.error("Comment create failed", error?.code ?? "unknown"); return json(500, { error: "Could not publish comment." }); }
@@ -757,9 +757,9 @@ Deno.serve(async (req: Request) => {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(commentId)) {
       return json(400, { error: "A valid comment_id is required." });
     }
-    const { data: removed, error } = await admin.from("post_comments").update({ deleted_at: new Date().toISOString() })
+    const { data: removed, error } = await admin.from("comments").update({ deleted_at: new Date().toISOString() })
       .eq("id", commentId).eq("post_id", postId).eq("author_id", currentProfile.id)
-      .is("deleted_at", null).select("id").maybeSingle();
+      .select("id").maybeSingle();
     if (error) { console.error("Comment delete failed", error.code); return json(500, { error: "Could not delete comment." }); }
     if (!removed) return json(404, { error: "Comment not found or not owned by you." });
     return json(200, { deleted: true, comment_id: commentId });
@@ -817,20 +817,20 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "story_read") {
-    const { data: friendships, error: friendError } = await admin.from("friendships").select("requester_id,addressee_id")
-      .eq("status", "accepted").or(`requester_id.eq.${currentProfile.id},addressee_id.eq.${currentProfile.id}`).limit(500);
+    const { data: friendships, error: friendError } = await admin.from("friend_requests").select("requester_id,recipient_id")
+      .eq("status", "accepted").or(`requester_id.eq.${currentProfile.id},recipient_id.eq.${currentProfile.id}`).limit(500);
     if (friendError) return json(500, { error: "Could not load Story friend access." });
-    const friendIds = [...new Set((friendships ?? []).map((f) => f.requester_id === currentProfile.id ? f.addressee_id : f.requester_id))];
+    const friendIds = [...new Set((friendships ?? []).map((f) => f.requester_id === currentProfile.id ? f.recipient_id : f.requester_id))];
     const visibleIds = [...friendIds, currentProfile.id];
     const activeAfter = new Date().toISOString();
     const storyFields = "id,author_id,body,visibility,created_at,expires_at";
     const [friendStories, publicStories] = await Promise.all([
-      admin.from("stories").select(storyFields).gt("expires_at", activeAfter).is("deleted_at", null)
+      admin.from("stories").select(storyFields).gt("expires_at", activeAfter)
         .in("author_id", visibleIds).order("created_at", { ascending: false }).limit(100),
       // Public Stories must be queried independently; restricting this query to
       // friend IDs accidentally hid public Stories from non-friends.
       admin.from("stories").select(storyFields).eq("visibility", "public")
-        .gt("expires_at", activeAfter).is("deleted_at", null)
+        .gt("expires_at", activeAfter)
         .order("created_at", { ascending: false }).limit(100),
     ]);
     if (friendStories.error || publicStories.error) return json(500, { error: "Could not load active Stories." });
@@ -857,7 +857,7 @@ Deno.serve(async (req: Request) => {
     const storyId = typeof input.story_id === "string" ? input.story_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storyId)) return json(400, { error: "A valid story_id is required." });
     const { data, error } = await admin.from("stories").update({ deleted_at: new Date().toISOString() })
-      .eq("id", storyId).eq("author_id", currentProfile.id).is("deleted_at", null).select("id").maybeSingle();
+      .eq("id", storyId).eq("author_id", currentProfile.id).select("id").maybeSingle();
     if (error) return json(500, { error: "Could not delete this Story." });
     if (!data) return json(404, { error: "Story not found." });
     return json(200, { deleted: true });
@@ -1099,8 +1099,8 @@ Deno.serve(async (req: Request) => {
     const limit = typeof input.limit === "number" && Number.isInteger(input.limit) ? input.limit : 100;
     if (limit < 1 || limit > 100) return json(400, { error: "Notification limit must be between 1 and 100." });
     const { data: notifications, error } = await admin.from("notifications")
-      .select("id,user_id,actor_id,notification_type,entity_type,entity_id,title,body,metadata,created_at,read_at")
-      .eq("user_id", currentProfile.id).order("created_at", { ascending: false }).limit(limit);
+      .select("id,recipient_id,actor_id,kind,entity_type,entity_id,body,created_at,read_at")
+      .eq("recipient_id", currentProfile.id).order("created_at", { ascending: false }).limit(limit);
     if (error) {
       console.error("Notification read failed", error.code);
       return json(500, { error: "Could not load notifications." });
@@ -1115,7 +1115,7 @@ Deno.serve(async (req: Request) => {
     }
     const { data: updated, error } = await admin.from("notifications")
       .update({ read_at: new Date().toISOString() })
-      .eq("id", notificationId).eq("user_id", currentProfile.id)
+      .eq("id", notificationId).eq("recipient_id", currentProfile.id)
       .select("id").maybeSingle();
     if (error) {
       console.error("Notification mark-read failed", error.code);
@@ -1128,7 +1128,7 @@ Deno.serve(async (req: Request) => {
   if (action === "notifications_mark_all_read") {
     const { data: updated, error } = await admin.from("notifications")
       .update({ read_at: new Date().toISOString() })
-      .eq("user_id", currentProfile.id).is("read_at", null).select("id");
+      .eq("recipient_id", currentProfile.id).is("read_at", null).select("id");
     if (error) {
       console.error("Notification mark-all-read failed", error.code);
       return json(500, { error: "Could not mark notifications as read." });
