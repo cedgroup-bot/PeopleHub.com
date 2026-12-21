@@ -73,10 +73,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Explain debug artifact availability
+      - name: Report debug APK availability
         if: success()
         run: |
           echo '## Verification result' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Android unit-test task and debug APK compilation completed successfully.' >> "$GITHUB_STEP_SUMMARY"
-          echo '::notice::Debug APK compilation completed. GitHub Actions artifact upload is paused until repository artifact storage is available again.'
-          echo '::notice::Use the signed production APK from https://github.com/cedgroup-bot/PeopleHub-Releases/releases for device installation.'
+          echo 'Android unit tests and debug APK compilation completed successfully.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The debug APK is attached as the facehub-debug-apk workflow artifact.' >> "$GITHUB_STEP_SUMMARY"
