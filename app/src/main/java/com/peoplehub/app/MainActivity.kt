@@ -1306,7 +1306,15 @@ class MainActivity : Activity() {
                     section(actionButton("Refresh messages") { chatScreen(title, subscribeRealtime = false) }, Color.WHITE, 1)
                 }
                 if (subscribeRealtime) {
-                    activeMessageSubscription = MessagingRealtime.subscribe(conversationId, realtimeScope) {
+                    activeMessageSubscription = MessagingRealtime.subscribe(
+                        conversationId,
+                        realtimeScope,
+                        onError = { error ->
+                            if (activeConversationId == conversationId && selected.startsWith("Chat: ")) {
+                                Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                    ) {
                         if (activeConversationId == conversationId && selected.startsWith("Chat: ")) {
                             chatScreen(title, subscribeRealtime = false)
                         }
