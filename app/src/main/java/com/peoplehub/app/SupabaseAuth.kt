@@ -47,7 +47,28 @@ object FirebaseAuthSession {
         if (!user.isEmailVerified) {
             throw IllegalStateException("Please verify your email before logging in. Check your Inbox and Spam folder. You can resend the verification email below.")
         }
+
+        // Force-refresh the ID token after email verification. This is required to
+        // pick up updated Firebase custom claims (for example Supabase role claims).
+        Tasks.await(user.getIdToken(true))
+
         return JSONObject().put("user", JSONObject().put("uid", user.uid).put("email", user.email))
+    }
+
+    /**
+     * Retrieves a Firebase ID token for authenticated API calls.
+     * Set forceRefresh=true when a newly assigned custom claim must be picked up.
+     * Never log or persist the returned token outside the Firebase SDK.
+     */
+    fun getFirebaseIdToken(forceRefresh: Boolean = false): String {
+        val user = auth.currentUser
+            ?: throw IllegalStateException("No Firebase user is signed in.")
+        if (!user.isEmailVerified) {
+            throw IllegalStateException("Please verify your email before accessing PeopleHub data.")
+        }
+        val tokenResult = Tasks.await(user.getIdToken(forceRefresh))
+        return tokenResult.token
+            ?: throw IllegalStateException("Firebase did not return an ID token.")
     }
 
     fun sendPasswordResetEmail(email: String): JSONObject {
